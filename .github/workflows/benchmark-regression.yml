@@ -62,7 +62,7 @@ jobs:
       # 4. Set up Node.js for the check script
       # -----------------------------------------------------------------------
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
