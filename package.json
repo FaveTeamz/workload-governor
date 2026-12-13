@@ -26,7 +26,7 @@
     "coverage:frontend": "npm --prefix frontend run coverage"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "12.3.0",
+    "@stellar/stellar-sdk": "17.4.0",
     "@types/swagger-ui-express": "4.1.6",
     "@types/uuid": "10.0.0",
     "cors": "2.8.5",
