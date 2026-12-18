@@ -89,4 +89,8 @@ pub enum ContractError {
     /// The proposal deadline is before the current ledger.
     /// Discriminant: `19`.
     InvalidProposalDeadline = 19,
+
+    /// The stored schema version is not the expected version for this migration.
+    /// Discriminant: `20`.
+    SchemaVersionMismatch = 20,
 }

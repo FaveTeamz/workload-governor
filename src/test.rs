@@ -11,7 +11,7 @@ extern crate std;
 use std::boxed::Box;
 
 use soroban_sdk::{
-    testutils::{Address as _, Events},
+    testutils::{Address as _, Events, Ledger},
     Address, Env, Symbol,
 };
 
@@ -281,6 +281,35 @@ fn unit_expired_cap_vote_and_execution_leave_state_and_events_unchanged() {
 }
 
 #[test]
+fn unit_schema_version_uses_legacy_fallback_and_read_preserves_migration_eligibility() {
+    use crate::errors::ContractError;
+    use soroban_sdk::Error;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    t.client.initialize(&admin);
+    assert_eq!(t.client.get_schema_version(), 2);
+
+    t.client.seed_legacy_schema_version();
+    let events_before_reads = t.env.events().all().len();
+    assert_eq!(t.client.get_schema_version(), 1);
+    assert_eq!(t.client.get_schema_version(), 1);
+    assert_eq!(t.env.events().all().len(), events_before_reads);
+
+    assert_eq!(t.client.migrate_v1_to_v2(&admin), 2);
+    assert_eq!(t.client.get_schema_version(), 2);
+    assert_eq!(t.env.events().all().len(), events_before_reads + 1);
+    assert_eq!(
+        t.client.try_migrate_v1_to_v2(&admin),
+        Err(Ok(Error::from_contract_error(
+            ContractError::SchemaVersionMismatch as u32
+        )))
+    );
+    assert_eq!(t.client.get_schema_version(), 2);
+    assert_eq!(t.env.events().all().len(), events_before_reads + 1);
+}
+
+#[test]
 fn unit_multi_org_independent_limits() {
     // Filling the cap in org A must not prevent assignments in org B
     let t = TestEnv::new();
@@ -309,7 +338,7 @@ fn unit_multi_org_independent_limits() {
 }
 
 // ---------------------------------------------------------------------------
-// UNIT TESTS — all 11 ContractError variants
+// UNIT TESTS — original ContractError variants
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1078,7 +1107,7 @@ fn prop_storage_key_collision_freedom() {
     t.client
         .assign_issue(&maintainer, &contributor, &org, &1u32);
 
-    // All six storage categories return correct, independent values
+    // The existing application and assignment storage categories remain independent.
     assert_eq!(t.client.get_global_application_count(&contributor), 0); // consumed by assign
     assert_eq!(t.client.get_org_assignment_count(&contributor, &org), 1);
     assert!(!t.client.has_applied(&contributor, &org, &1u32)); // consumed by assign
@@ -1086,7 +1115,7 @@ fn prop_storage_key_collision_freedom() {
 }
 
 // ---------------------------------------------------------------------------
-// ERROR CASES — one test per ContractError variant (codes 1–11)
+// ERROR CASES — legacy ContractError variants (codes 1–11)
 //
 // Uses try_* client methods which return:
 //   Result<Result<T, ConversionError>, Result<soroban_sdk::Error, InvokeError>>

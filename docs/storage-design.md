@@ -1,6 +1,6 @@
 # Storage Design
 
-WorkloadGovernor uses three Soroban storage tiers and nine distinct key prefixes to manage contract state.
+WorkloadGovernor uses three Soroban storage tiers and ten distinct key prefixes to manage contract state.
 
 ## Storage Tiers
 
@@ -175,6 +175,19 @@ When the count drops to zero the entry is removed. On every application submissi
 
 ---
 
+### 10 — Schema Version
+
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `Symbol` |
+| Prefix | `"schema"` |
+| Value | `u32` |
+
+**Purpose:** Identifies the persisted storage schema independently of the deployed WASM version. A missing marker reads as legacy schema v1; initialization and a successful v1-to-v2 migration store version 2.
+
+---
+
 ## TTL Semantics
 
 ### Why temporary storage for applications?
@@ -194,7 +207,7 @@ Assignments represent contractual obligations between a contributor and a mainta
 
 ## Collision-Free Guarantee
 
-All nine prefixes are distinct `symbol_short!` values:
+All ten prefixes are distinct `symbol_short!` values:
 
 | # | Prefix | Rust literal |
 |---|---|---|
@@ -207,9 +220,10 @@ All nine prefixes are distinct `symbol_short!` values:
 | 7 | `g_cap` | `symbol_short!("g_cap")` |
 | 8 | `cap_prop` | `symbol_short!("cap_prop")` |
 | 9 | `ballot` | `symbol_short!("ballot")` |
+| 10 | `schema` | `symbol_short!("schema")` |
 
 **Formal argument:**
 
-Soroban serialises tuple keys as a sequence of `ScVal` elements. Two keys `K₁` and `K₂` can collide only if they serialise to the same byte sequence. Because every key begins with its prefix symbol, a necessary condition for collision is that two keys share the same prefix. All nine prefix strings are distinct. Within each category, the remaining fields uniquely identify the logical record, so no two distinct logical records within the same category can collide either. Therefore the nine key patterns are globally collision-free. ∎
+Soroban serialises tuple keys as a sequence of `ScVal` elements. Two keys `K₁` and `K₂` can collide only if they serialise to the same byte sequence. Because every key begins with its prefix symbol, a necessary condition for collision is that two keys share the same prefix. All ten prefix strings are distinct. Within each category, the remaining fields uniquely identify the logical record, so no two distinct logical records within the same category can collide either. Therefore the ten key patterns are globally collision-free. ∎
 
 Even if two payload shapes happened to overlap (e.g. a `Symbol` coincidentally equal to an `Address` encoding), the distinct prefix prevents the resulting `ScVal` sequences from being equal.

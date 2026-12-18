@@ -1,7 +1,7 @@
 //! WorkloadGovernor — Soroban smart contract entry point.
 //!
 //! Enforces fairness caps on developer workloads for the AlignmentDrips Wave platform:
-//! - Max 15 pending applications globally per contributor
+//! - Default max of 15 pending applications globally per contributor, adjustable by vote
 //! - Max 4 active assignments per org per contributor
 //!
 //! Build:  cargo build --target wasm32v1-none --release
@@ -78,8 +78,53 @@ impl WorkloadGovernor {
         }
         admin.require_auth();
         storage::set_admin(&env, &admin);
+        storage::set_schema_version(&env, storage::SCHEMA_VERSION_V2);
         storage::bump_instance(&env);
         events::emit_initialized(&env, &admin);
+    }
+
+    /// Migrates persistent state from schema v1 to v2.
+    ///
+    /// The migration version is stored on-chain. Deployments without a schema
+    /// marker are treated as v1; the migration succeeds only while that marker
+    /// reports v1.
+    ///
+    /// # Caller
+    /// The stored admin address; it must authorize the call.
+    ///
+    /// # Returns
+    /// The new schema version, `2`.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`] — contract has not been initialized.
+    /// * [`ContractError::UnauthorizedAdmin`] — caller is not the stored admin.
+    /// * [`ContractError::SchemaVersionMismatch`] — stored schema version is not v1.
+    pub fn migrate_v1_to_v2(env: Env, admin: Address) -> u32 {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let stored_admin = storage::get_admin(&env).unwrap();
+        if admin != stored_admin {
+            panic_with_error!(env, ContractError::UnauthorizedAdmin);
+        }
+        admin.require_auth();
+        if storage::get_schema_version(&env) != 1 {
+            panic_with_error!(env, ContractError::SchemaVersionMismatch);
+        }
+
+        storage::set_schema_version(&env, storage::SCHEMA_VERSION_V2);
+        storage::bump_instance(&env);
+        events::emit_schema_migrated(&env, &admin);
+        storage::SCHEMA_VERSION_V2
+    }
+
+    /// Returns the on-chain storage schema version without changing migration state.
+    ///
+    /// Legacy deployments without a stored indicator report v1. The value comes
+    /// from contract storage, not the WASM or package version.
+    ///
+    /// # Returns
+    /// `1` for legacy state without a marker, or the stored schema version.
+    pub fn get_schema_version(env: Env) -> u32 {
+        storage::get_schema_version(&env)
     }
 
     /// Creates a proposal to change the global pending-application cap.
@@ -747,5 +792,11 @@ impl WorkloadGovernor {
         storage::set_assignment(&env, &org_id, issue_id, &contributor);
         let count = storage::get_org_assignment_count(&env, &contributor, &org_id);
         storage::set_org_assignment_count(&env, &contributor, &org_id, count + 1);
+    }
+
+    /// TEST-ONLY: removes the schema marker to model an existing v1 deployment.
+    #[cfg(any(test, feature = "testutils"))]
+    pub fn seed_legacy_schema_version(env: Env) {
+        storage::remove_schema_version(&env);
     }
 }

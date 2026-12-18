@@ -7,7 +7,8 @@
 //!                      so the contract itself never gets archived.
 //!
 //! All key prefixes are distinct `symbol_short!` values — zero collision guarantee:
-//!   "g_apps", "app", "admin", "maint", "o_asgn", "asgn"
+//!   "g_apps", "app", "admin", "maint", "o_asgn", "asgn", "g_cap",
+//!   "cap_prop", "ballot", "schema"
 
 use soroban_sdk::{panic_with_error, symbol_short, Address, Env, Symbol};
 
@@ -33,6 +34,9 @@ pub const GLOBAL_APP_LIMIT: u32 = 15;
 
 /// Maximum number of active assignments a contributor may hold per org.
 pub const ORG_ASSIGNMENT_LIMIT: u32 = 4;
+
+/// Schema version written by initialization and the v1-to-v2 migration.
+pub const SCHEMA_VERSION_V2: u32 = 2;
 
 /// TTL threshold/extend-to for the contract instance (persistent) entry.
 /// ~30 days at 5 s/ledger — keeps the contract alive between operator bumps.
@@ -108,6 +112,29 @@ pub(crate) fn get_global_app_cap(env: &Env) -> u32 {
 
 pub(crate) fn set_global_app_cap(env: &Env, cap: u32) {
     env.storage().persistent().set(&global_app_cap_key(), &cap);
+}
+
+fn schema_version_key() -> Symbol {
+    symbol_short!("schema")
+}
+
+/// Returns the persisted schema version, using v1 for pre-marker deployments.
+pub(crate) fn get_schema_version(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&schema_version_key())
+        .unwrap_or(1)
+}
+
+pub(crate) fn set_schema_version(env: &Env, version: u32) {
+    env.storage()
+        .persistent()
+        .set(&schema_version_key(), &version);
+}
+
+#[cfg(any(test, feature = "testutils"))]
+pub(crate) fn remove_schema_version(env: &Env) {
+    env.storage().persistent().remove(&schema_version_key());
 }
 
 fn cap_proposal_key(proposal_id: u32) -> (Symbol, u32) {

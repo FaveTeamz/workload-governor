@@ -25,6 +25,7 @@ All errors raised by WorkloadGovernor are variants of `ContractError` — a `#[c
 | 17 | `CapProposalAlreadyExecuted` | The proposal has already changed the cap | Each proposal can be executed only once. |
 | 18 | `InvalidGlobalApplicationCap` | The proposed cap is zero | Propose a cap greater than zero. |
 | 19 | `InvalidProposalDeadline` | The deadline is before the current ledger | Use the current ledger or a later ledger as the deadline. |
+| 20 | `SchemaVersionMismatch` | The stored schema version is not v1 | Run `migrate_v1_to_v2` only on a legacy v1 deployment. |
 
 ---
 
@@ -131,3 +132,5 @@ assign_issue(maintainer, frank, "org-f", 20)
 | `execute_cap_proposal` | 13, 15, 16, 17 |
 | `get_cap_proposal` | — |
 | `get_global_application_limit` | — |
+| `migrate_v1_to_v2` | 2, 3, 20 |
+| `get_schema_version` | — |

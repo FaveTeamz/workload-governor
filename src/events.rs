@@ -147,3 +147,9 @@ pub(crate) fn emit_cap_proposal_executed(env: &Env, proposal_id: u32, new_cap: u
     let data = (proposal_id, new_cap);
     env.events().publish(topics, data);
 }
+
+pub(crate) fn emit_schema_migrated(env: &Env, admin: &Address) {
+    let topics = (symbol_short!("sch_mig"), admin.clone());
+    let data = (1u32, 2u32);
+    env.events().publish(topics, data);
+}

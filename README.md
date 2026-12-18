@@ -18,6 +18,8 @@ This prevents a small group of faster developers from monopolizing open-source t
 | `initialize(admin)` | Admin | One-time contract setup |
 | `register_maintainer(admin, maintainer, org_id)` | Admin | Authorize a maintainer for an org |
 | `upgrade(new_wasm_hash)` | Admin | Upgrade the contract WASM |
+| `migrate_v1_to_v2(admin)` | Admin | Migrate legacy schema v1 and store schema v2 |
+| `get_schema_version()` | Anyone | Read the persisted schema version (legacy fallback: v1) |
 | `propose_global_application_cap(admin, proposal_id, new_cap, deadline_ledger)` | Admin | Create a cap-change proposal |
 | `vote_on_cap_proposal(voter, proposal_id, approve)` | Voter | Cast one authenticated yes/no vote |
 | `execute_cap_proposal(proposal_id)` | Anyone | Apply a proposal with more yes than no votes |
@@ -43,7 +45,7 @@ This prevents a small group of faster developers from monopolizing open-source t
 | 3 | `UnauthorizedAdmin` | Wrong admin credentials |
 | 4 | `UnauthorizedMaintainer` | Maintainer not registered for org |
 | 5 | `UnauthorizedContributor` | Auth failure on contributor call |
-| 6 | `GlobalApplicationLimitReached` | Contributor has 15 pending applications |
+| 6 | `GlobalApplicationLimitReached` | Contributor reached the active global cap |
 | 7 | `OrgAssignmentLimitReached` | Contributor has 4 active assignments in org |
 | 8 | `DuplicateApplication` | Same (contributor, org, issue) applied twice |
 | 9 | `ApplicationNotFound` | Application does not exist |
@@ -57,6 +59,7 @@ This prevents a small group of faster developers from monopolizing open-source t
 | 17 | `CapProposalAlreadyExecuted` | Proposal has already executed |
 | 18 | `InvalidGlobalApplicationCap` | Proposed cap is zero |
 | 19 | `InvalidProposalDeadline` | Deadline is before the current ledger |
+| 20 | `SchemaVersionMismatch` | The current schema is not eligible for v1-to-v2 migration |
 
 ## Storage Design
 
@@ -71,8 +74,9 @@ This prevents a small group of faster developers from monopolizing open-source t
 | Global Application Cap | Persistent | `"g_cap"` | `u32` |
 | Cap Proposal | Persistent | `("cap_prop", proposal_id)` | `CapProposal` |
 | Cap Proposal Ballot | Persistent | `("ballot", proposal_id, voter)` | `bool` |
+| Schema Version | Persistent | `"schema"` | `u32` |
 
-All nine key prefixes are distinct — zero key collision guarantee.
+All ten key prefixes are distinct — zero key collision guarantee.
 
 ## Documentation
 
