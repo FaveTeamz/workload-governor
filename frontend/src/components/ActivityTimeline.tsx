@@ -11,7 +11,7 @@
  *  - Loading skeleton
  *  - Accessible: <ul>/<li> semantics, each entry focusable
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Icon, type IconName } from "./Icon";
 import "./ActivityTimeline.css";
 
@@ -124,11 +124,14 @@ export function ActivityTimeline({
   apiBase = "/api",
   fetchFn = fetch,
 }: ActivityTimelineProps) {
+  const timelineId = useId();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Partial<Record<GroupLabel, boolean>>>({});
+  const groupButtonRefs = useRef(new Map<GroupLabel, HTMLButtonElement>());
 
   const loadPage = useCallback(
     async (pageOffset: number, replace = false) => {
@@ -229,71 +232,103 @@ export function ActivityTimeline({
 
   return (
     <div className="activity-timeline">
-      {groups.map(({ group, items }) => (
-        <section
-          key={group}
-          className="activity-timeline__group"
-          aria-labelledby={`tl-group-${group.replace(/\s+/g, "-").toLowerCase()}`}
-        >
-          <h3
-            id={`tl-group-${group.replace(/\s+/g, "-").toLowerCase()}`}
-            className="activity-timeline__group-label"
+      {groups.map(({ group, items }) => {
+        const groupSlug = group.replace(/\s+/g, "-").toLowerCase();
+        const headingId = `${timelineId}-group-${groupSlug}`;
+        const contentId = `${timelineId}-events-${groupSlug}`;
+        const expanded = expandedGroups[group] ?? true;
+
+        return (
+          <section
+            key={group}
+            className="activity-timeline__group"
+            aria-labelledby={headingId}
           >
-            {group}
-          </h3>
+            <h3 id={headingId} className="activity-timeline__group-label">
+              <button
+                ref={(node) => {
+                  if (node) groupButtonRefs.current.set(group, node);
+                  else groupButtonRefs.current.delete(group);
+                }}
+                className="activity-timeline__group-toggle"
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={contentId}
+                onClick={() => {
+                  const wasExpanded = expandedGroups[group] ?? true;
+                  setExpandedGroups((current) => ({ ...current, [group]: !wasExpanded }));
+                  if (wasExpanded) {
+                    requestAnimationFrame(() => {
+                      groupButtonRefs.current.get(group)?.scrollIntoView?.({ block: "nearest" });
+                    });
+                  }
+                }}
+              >
+                <span>{group}</span>
+                <span className="activity-timeline__group-count">
+                  {items.length} {items.length === 1 ? "event" : "events"}
+                </span>
+                <span className="activity-timeline__group-chevron" aria-hidden="true">
+                  {expanded ? "▾" : "▸"}
+                </span>
+              </button>
+            </h3>
 
-          <ul className="activity-timeline__list" aria-label={`${group} events`}>
-            {items.map((ev) => {
-              const meta = EVENT_META[ev.event_type] ?? EVENT_META.applied;
-              const title = ev.issue_title ?? `#${ev.issue_id}`;
-              const abs = new Date(ev.timestamp).toLocaleString("en-US", {
-                dateStyle: "medium",
-                timeStyle: "short",
-              });
+            <div id={contentId} hidden={!expanded}>
+              <ul className="activity-timeline__list" aria-label={`${group} events`}>
+                {items.map((ev) => {
+                  const meta = EVENT_META[ev.event_type] ?? EVENT_META.applied;
+                  const title = ev.issue_title ?? `#${ev.issue_id}`;
+                  const abs = new Date(ev.timestamp).toLocaleString("en-US", {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  });
 
-              return (
-                <li
-                  key={ev.id}
-                  className={`activity-timeline__item activity-timeline__item--${meta.cssModifier}`}
-                  tabIndex={0}
-                  aria-label={`${meta.label}: ${title} in ${ev.org_id}`}
-                >
-                  {/* Dot on the spine */}
-                  <span className="activity-timeline__dot" aria-hidden="true">
-                    <Icon name={meta.icon} size="sm" />
-                  </span>
-
-                  <div className="activity-timeline__content">
-                    <div className="activity-timeline__header">
-                      <span
-                        className={`activity-timeline__badge activity-timeline__badge--${meta.cssModifier}`}
-                      >
-                        {meta.label}
-                      </span>
-                      <time
-                        className="activity-timeline__time"
-                        dateTime={ev.timestamp}
-                        title={abs}
-                      >
-                        {relativeTime(ev.timestamp)}
-                      </time>
-                    </div>
-
-                    <a
-                      href={`/issues/${ev.org_id}/${ev.issue_id}`}
-                      className="activity-timeline__title"
+                  return (
+                    <li
+                      key={ev.id}
+                      className={`activity-timeline__item activity-timeline__item--${meta.cssModifier}`}
+                      tabIndex={0}
+                      aria-label={`${meta.label}: ${title} in ${ev.org_id}`}
                     >
-                      {title}
-                    </a>
+                      {/* Dot on the spine */}
+                      <span className="activity-timeline__dot" aria-hidden="true">
+                        <Icon name={meta.icon} size="sm" />
+                      </span>
 
-                    <span className="activity-timeline__org">{ev.org_id}</span>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+                      <div className="activity-timeline__content">
+                        <div className="activity-timeline__header">
+                          <span
+                            className={`activity-timeline__badge activity-timeline__badge--${meta.cssModifier}`}
+                          >
+                            {meta.label}
+                          </span>
+                          <time
+                            className="activity-timeline__time"
+                            dateTime={ev.timestamp}
+                            title={abs}
+                          >
+                            {relativeTime(ev.timestamp)}
+                          </time>
+                        </div>
+
+                        <a
+                          href={`/issues/${ev.org_id}/${ev.issue_id}`}
+                          className="activity-timeline__title"
+                        >
+                          {title}
+                        </a>
+
+                        <span className="activity-timeline__org">{ev.org_id}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </section>
+        );
+      })}
 
       {/* Load more */}
       {hasMore && (

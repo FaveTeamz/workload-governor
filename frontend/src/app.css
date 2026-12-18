@@ -1987,6 +1987,12 @@ a, button, input, select, textarea {
 .table tbody tr:last-child { border-bottom: none; }
 .table tbody tr:hover { background: color-mix(in srgb, var(--color-primary) 5%, transparent); }
 .table tbody td { padding: var(--space-3, 12px) var(--space-4, 16px); }
+.table--compact thead th,
+.table--compact tbody td { padding: .35rem .6rem; }
+.md-table-density { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .5rem; color: var(--color-text); }
+.md-table-density span { margin-inline-end: .25rem; font-size: var(--text-sm, .8125rem); }
+.md-table-density button[aria-pressed="true"] { color: var(--color-primary-contrast, #fff); background: var(--color-primary); }
+.md-table-density button:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .table__empty { text-align: center; color: var(--color-muted); padding: var(--space-8, 32px) !important; }
 
 /* ============================================================
@@ -2544,6 +2550,8 @@ a, button, input, select, textarea {
   font-size: var(--text-sm, .8125rem);
   text-align: center;
 }
+.org-selector__load-error { position: absolute; z-index: 200; top: 100%; left: 0; right: 0; padding: .75rem; border: 1px solid var(--color-error-500, #dc2626); background: var(--color-surface); color: var(--color-text); }
+.org-selector__load-error p { margin: 0 0 .5rem; color: var(--color-error-700, #b91c1c); }
 
 /* ============================================================
    AnimatedCount (#277)

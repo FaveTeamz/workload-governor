@@ -74,6 +74,7 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   const [orgs, setOrgs] = useState<Org[]>(propOrgs ?? []);
   const [loading, setLoading] = useState(!propOrgs);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -89,14 +90,15 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
   // Fetch orgs from API unless injected
   const fetchOrgs = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetch(`${apiBase}/orgs`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json() as { orgs: Org[] };
       setOrgs(data.orgs ?? []);
     } catch {
-      // silently fall back to empty list
       setOrgs([]);
+      setLoadError("Could not load organisations. Check your connection and retry.");
     } finally {
       setLoading(false);
     }
@@ -248,6 +250,9 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   const displayValue = open ? query : (selectedOrg.id === "" ? "" : selectedOrg.name);
   const placeholder = loading ? "Loading organisations…" : "Search or select an org…";
+  const hasSearchMatches = orgs.some((org) =>
+    org.name.toLowerCase().includes(query.toLowerCase()) || org.id.toLowerCase().includes(query.toLowerCase())
+  );
 
   return (
     <div
@@ -319,7 +324,14 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
         </button>
       </div>
 
-      {open && (
+      {open && loadError ? (
+        <div className="org-selector__load-error" role="alert">
+          <p>{loadError}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onMouseDown={(event) => event.preventDefault()} onClick={() => void fetchOrgs()}>
+            Retry loading organisations
+          </button>
+        </div>
+      ) : open && (
         <ul
           ref={listboxRef}
           id={listboxId}
@@ -327,7 +339,7 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           className="org-selector__listbox"
           aria-label="Organisations"
         >
-          {filtered.length === 0 ? (
+          {query.trim() && !hasSearchMatches ? (
             <li className="org-selector__no-results" role="option" aria-selected={false}>
               No organisations match "{query}"
             </li>
