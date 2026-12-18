@@ -263,3 +263,47 @@ The GitHub Actions workflow at `.github/workflows/helm-release.yml` automates th
 - [Admin key rotation](../../docs/runbooks/admin-key-rotation.md)
 - [Cap emergency increase](../../docs/runbooks/cap-emergency-increase.md)
 - [Incident response](../../docs/runbooks/incident-response.md)
+
+## Prometheus Operator ServiceMonitor
+
+The chart does not require Prometheus Operator CRDs by default. Enable discovery
+only in clusters that have the `monitoring.coreos.com/v1` ServiceMonitor CRD:
+
+```yaml
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels:
+    release: prometheus
+  # Optional when METRICS_TOKEN protects GET /metrics.
+  bearerTokenSecretName: workload-governor-metrics
+  bearerTokenSecretKey: token
+```
+
+The monitor selects the chart's Service labels and only scrapes the release
+namespace. `additionalLabels` are applied to the ServiceMonitor metadata so a
+Prometheus instance can select it. Helm stops with a clear error if monitoring
+is enabled but the CRD capability is absent.
+
+## Startup budget and pod spread
+
+`startupProbe` is enabled by default. Helm calculates its budget as
+`initialDelaySeconds + periodSeconds * failureThreshold` and rejects a budget
+above `deployment.progressDeadlineSeconds` (600 seconds by default). Disable
+it with `startupProbe.enabled: false` only when the process starts within the
+readiness/liveness window. The rendering check covers both the disabled case
+and an over-budget configuration.
+
+Optional topology spread constraints are release scoped by the chart, so two
+releases do not count each other's pods:
+
+```yaml
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+```
