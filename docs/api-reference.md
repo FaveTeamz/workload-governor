@@ -893,6 +893,42 @@ List contract events with pagination and filtering across all organizations.
 
 ---
 
+#### `GET /api/events/stream` — live server-sent events
+
+The live endpoint sends named SSE events for `cap_updated`, `assignment_created`, and `application_created`. The event name comes from the producer; the `data:` value is JSON encoded from that event’s payload. Payload fields depend on the producer, so clients should validate fields before using them. The server sends an initial `connected` comment and a `heartbeat` comment every 15 seconds. SSE comments keep the connection active but do not dispatch browser events.
+
+Example frame (values are illustrative and sanitized):
+
+```text
+event: application_created
+data: {"org_id":"example-org","issue_id":"123","contributor":"G…"}
+
+```
+
+Browser clients can use `EventSource`; close it during teardown. The browser reconnects after a dropped connection, but this endpoint does not emit event IDs or support `Last-Event-ID`, so reconnecting does not replay missed messages.
+
+```ts
+const stream = new EventSource(`${apiBase}/api/events/stream`);
+const onApplication = (event: Event) => {
+  const payload = JSON.parse((event as MessageEvent<string>).data);
+  refreshApplicationState(payload);
+};
+
+stream.addEventListener('application_created', onApplication);
+
+// Call during component teardown or when the consumer is no longer needed.
+function closeStream() {
+  stream.removeEventListener('application_created', onApplication);
+  stream.close();
+}
+```
+
+To recover after a disconnect, query the persisted event list at `GET /api/events?page=1&limit=100` (optionally filter with `org_id`, `contributor`, `event_type`, `start_date`, or `end_date`) and refresh the affected application or assignment from its normal read endpoint. The list is paginated newest-first; walk pages as needed and reconcile against current resource state because the live stream has no cursor or replay guarantee. A clean checkout needs the API service and its configured database running to use the history endpoint.
+
+The contributor-specific stream is mounted at `GET /api/v1/contributors/{address}/events/stream` (also available under `/api/contributors/{address}/events/stream`). It has the same heartbeat, teardown, and replay limitations.
+
+---
+
 ### Contributor Profiles
 
 #### `GET /contributors/{address}/stats`
