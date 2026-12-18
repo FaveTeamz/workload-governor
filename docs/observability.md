@@ -372,3 +372,26 @@ exceeds 500 ms for five minutes. Check the status and route labels in
   reads can fall back to the primary.
 - **Readiness.** `GET /api/ready` checks only that the primary is writable (200 or
   503). Use it for Kubernetes readiness probes.
+
+## Indexer progress and scan coverage diagnostics
+
+`GET /health/indexer` is an operational diagnostic separate from `GET /health`
+liveness. It reports the persisted last indexed ledger and checkpoint update
+time alongside the current Soroban RPC ledger head. `lag_ledgers` is a
+nonnegative difference when both values are known; otherwise it is `null` and
+`lag_status` is `unknown`. A missing RPC head or checkpoint does not change the
+liveness endpoint's status.
+
+`GET /health/indexer/gaps?from=<ledger>&to=<ledger>` reports merged completed
+scan intervals and uncovered ranges for a window of at most 1,000,001 ledgers.
+Coverage comes from successful indexer scans, including responses that found
+zero contract events; event counts alone are not used to infer gaps. Interrupted
+pages are not marked complete, and contract reorganization rewinds coverage
+with the event checkpoint. Narrow the requested range if interval history
+exceeds the bounded diagnostic query.
+
+The admin-only `GET /api/v1/audit/verify` response includes `checked_count`,
+`complete`, and `first_failure_id` in addition to the legacy `total`, `ok`, and
+`broken` fields. A storage/query failure returns 503 and cannot produce a
+successful summary. The endpoint returns verification metadata and record IDs,
+not sealed payload contents.

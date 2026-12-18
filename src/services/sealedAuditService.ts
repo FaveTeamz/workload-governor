@@ -33,6 +33,9 @@ export interface AuditEntry {
 export interface VerificationResult {
   ok: boolean;
   total: number;
+  checked_count: number;
+  complete: boolean;
+  first_failure_id: number | null;
   broken: BrokenLink[];
 }
 
@@ -226,9 +229,13 @@ export class AuditService {
       expectedPrevious = entry.entry_hash;
     }
 
+    const complete = true;
     return {
-      ok: broken.length === 0,
+      ok: complete && broken.length === 0,
       total: entries.length,
+      checked_count: entries.length,
+      complete,
+      first_failure_id: broken[0]?.id ?? null,
       broken,
     };
   }
