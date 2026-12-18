@@ -12,6 +12,7 @@ import type { IssueStatus } from "./components/IssueCard";
 import { ToastContainer, useToast } from "./components/Toast";
 import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import NetworkBanner from "./components/NetworkBanner";
 import { useWallet, WALLET_DISCONNECTED_MESSAGE } from "./hooks/useWallet";
 import { useKeyboardShortcuts, type ShortcutHandler } from "./hooks/useKeyboardShortcuts";
 import "./app.css";
@@ -141,11 +142,18 @@ export default function App() {
         Skip to main content
       </a>
 
+      <NetworkBanner
+        walletConnected={Boolean(wallet.publicKey)}
+        walletNetwork={wallet.walletNetwork}
+        onReconnect={wallet.connect}
+        isReconnecting={wallet.connecting}
+        recoveryError={wallet.error}
+      />
+
       <NavBar
         walletAddress={wallet.publicKey}
         walletError={wallet.error}
         connecting={wallet.connecting}
-        networkMismatch={wallet.networkMismatch}
         onConnect={wallet.connect}
         onDisconnect={wallet.disconnect}
       />

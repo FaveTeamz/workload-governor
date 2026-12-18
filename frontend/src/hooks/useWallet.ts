@@ -9,7 +9,7 @@ import {
 const STORAGE_KEY = "wg_wallet_pubkey";
 export const WALLET_DISCONNECTED_MESSAGE = "Wallet disconnected. Please reconnect to continue.";
 const HEARTBEAT_INTERVAL = 500;
-const EXPECTED_NETWORK = "TESTNET";
+const EXPECTED_NETWORK = ((import.meta.env.VITE_STELLAR_NETWORK as string | undefined) ?? "testnet").toUpperCase();
 
 /** Message type sent by the Freighter browser extension. */
 interface FreighterMessage {
@@ -42,6 +42,7 @@ export interface WalletState {
   isInstalled: boolean;
   /** True when the wallet is connected to a different network than expected. */
   networkMismatch: boolean;
+  walletNetwork: string | null;
 }
 
 export interface UseWallet extends WalletState {
@@ -57,6 +58,7 @@ export function useWallet(): UseWallet {
   const [connecting, setConnecting] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
   const [networkMismatch, setNetworkMismatch] = useState(false);
+  const [walletNetwork, setWalletNetwork] = useState<string | null>(null);
 
   const connection = useRef({ key: publicKey, revision: 0 });
 
@@ -69,6 +71,7 @@ export function useWallet(): UseWallet {
     setPublicKey(null);
     setError(null);
     setNetworkMismatch(false);
+    setWalletNetwork(null);
     setConnecting(false);
   }, [setPublicKey]);
 
@@ -167,6 +170,20 @@ export function useWallet(): UseWallet {
         if (active && connection.current.revision === revision &&
             (!address || address.error || address.address !== snapshot.key)) {
           disconnect();
+        } else if (active && connection.current.revision === revision) {
+          try {
+            const { network } = await freighterGetNetwork();
+            if (active && connection.current.revision === revision) {
+              const normalizedNetwork = network ? network.toUpperCase() : null;
+              setWalletNetwork(normalizedNetwork);
+              setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
+            }
+          } catch {
+            if (active && connection.current.revision === revision) {
+              setWalletNetwork(null);
+              setNetworkMismatch(true);
+            }
+          }
         }
       } catch {
         if (active && connection.current.revision === revision) disconnect();
@@ -210,9 +227,9 @@ export function useWallet(): UseWallet {
 
     if (data.type === "FREIGHTER_NETWORK_CHANGED") {
       const network: string | undefined = data.detail?.network;
-      if (network) {
-        setNetworkMismatch(network.toUpperCase() !== EXPECTED_NETWORK);
-      }
+      const normalizedNetwork = network ? network.toUpperCase() : null;
+      setWalletNetwork(normalizedNetwork);
+      setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
     }
 
     if (data.type === "FREIGHTER_DISCONNECTED") {
@@ -254,11 +271,17 @@ export function useWallet(): UseWallet {
       // Check network after a successful address fetch
       try {
         const { network } = await freighterGetNetwork();
-        if (isCurrent()) setNetworkMismatch(
-          (network ?? "").toUpperCase() !== EXPECTED_NETWORK
-        );
+        if (isCurrent()) {
+          const normalizedNetwork = network ? network.toUpperCase() : null;
+          setWalletNetwork(normalizedNetwork);
+          setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
+        }
       } catch {
-        // Non-fatal: network check failure should not block connection
+        // Connection can still be established, but network state stays explicit.
+        if (isCurrent()) {
+          setWalletNetwork(null);
+          setNetworkMismatch(true);
+        }
       }
 
       if (!isCurrent()) return;
@@ -279,6 +302,7 @@ export function useWallet(): UseWallet {
     connecting,
     isInstalled,
     networkMismatch,
+    walletNetwork,
     connect,
     disconnect,
   };
