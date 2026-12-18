@@ -391,7 +391,7 @@ impl WorkloadGovernor {
             panic_with_error!(env, ContractError::ApplicationNotFound);
         }
         let asgn_count = storage::get_org_assignment_count(&env, &contributor, &org_id);
-        if asgn_count >= storage::ORG_ASSIGNMENT_LIMIT {
+        if asgn_count >= storage::get_org_assignment_limit() {
             panic_with_error!(env, ContractError::OrgAssignmentLimitReached);
         }
         if storage::has_assignment(&env, &org_id, issue_id, &contributor) {
@@ -525,6 +525,10 @@ impl WorkloadGovernor {
             panic_with_error!(env, ContractError::UnauthorizedMaintainer);
         }
 
+        if new_global_cap == storage::get_effective_global_cap(&env) {
+            panic_with_error!(env, ContractError::RedundantCapProposal);
+        }
+
         let proposal_id = storage::next_proposal_id(&env);
         let expires_at = env.ledger().sequence() + storage::PROPOSAL_TTL_LEDGERS;
 
@@ -656,6 +660,14 @@ impl WorkloadGovernor {
     pub fn get_org_assignment_count(env: Env, contributor: Address, org_id: Symbol) -> u32 {
         require_valid_org_id(&env, &org_id);
         storage::get_org_assignment_count(&env, &contributor, &org_id)
+    }
+
+    /// Returns the effective active-assignment ceiling for an organization.
+    ///
+    /// The current contract uses the same fixed per-org limit for every organization.
+    pub fn get_org_assignment_limit(env: Env, org_id: Symbol) -> u32 {
+        require_valid_org_id(&env, &org_id);
+        storage::get_org_assignment_limit()
     }
 
     /// Returns `true` if the contributor has a pending application for the given issue.

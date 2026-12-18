@@ -67,7 +67,7 @@ export interface AuditEvent {
   };
   /** The resource the action was applied to. */
   target: {
-    type: 'org' | 'issue' | 'contract';
+    type: 'org' | 'issue' | 'contract' | 'webhook';
     id: string;
   };
   /** Whether the action completed successfully. */

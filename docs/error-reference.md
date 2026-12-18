@@ -23,10 +23,18 @@ Complete list of error codes for WorkloadGovernor.
 | 17 | `AlreadyVoted` | Maintainer has already voted on this proposal |
 | 18 | `QuorumNotMet` | Total votes (yes + no) < 3 at execution time |
 | 19 | `InsufficientApproval` | Yes votes are <= 50% of total votes |
+| 20 | `StaleAdminNonce` | Provided admin nonce does not match the current nonce |
+| 21 | `InvalidOrgId` | Organization ID is outside the permitted length or format |
+| 22 | `InvalidApplicationTtl` | Application TTL configuration is invalid |
+| 23 | `RedundantCapProposal` | `propose_cap_change` requests the already-effective global application cap |
 
 ---
 
 ## Details
+
+### `RedundantCapProposal` (23)
+
+Raised by `propose_cap_change` when the requested cap equals the effective cap, including either the default or a governance-configured override. The request is rejected before the proposal counter, storage, or events are changed. A different cap remains eligible.
 
 ### `ApplicationNotFound` (9)
 
