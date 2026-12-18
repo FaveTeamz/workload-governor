@@ -862,8 +862,8 @@ List contract events with pagination and filtering across all organizations.
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
 | `start_date` | string (ISO-8601) | — | Filter events after this timestamp |
 | `end_date` | string (ISO-8601) | — | Filter events before this timestamp |
-| `limit` | integer | `50` | Maximum number of events to return (`1`–`1000`) |
-| `offset` | integer | `0` | Number of events to skip |
+| `page` | integer | `1` | 1-based page number; must be a positive safe integer |
+| `limit` | integer | `20` | Page size from `1` to `100` |
 
 **Response `200`**
 ```json
@@ -882,14 +882,16 @@ List contract events with pagination and filtering across all organizations.
   ],
   "pagination": {
     "total": 1,
-    "limit": 50,
+    "page": 1,
+    "limit": 20,
     "offset": 0,
+    "total_pages": 1,
     "has_more": false
   }
 }
 ```
 
-**Errors:** `500`
+Malformed, repeated, fractional, suffixed, unsafe, or out-of-range `page` and `limit` values return `400` before the database is queried. **Other errors:** `500`.
 
 ---
 
@@ -1470,8 +1472,8 @@ List contract events with pagination and filtering.
 |---|---|---|---|
 | `org_id` | string | — | Filter by organization ID |
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
-| `limit` | integer | `50` | Maximum entries to return |
-| `offset` | integer | `0` | Number of entries to skip |
+| `page` | integer | `1` | 1-based page number; positive safe integer |
+| `limit` | integer | `20` | Page size from `1` to `100` |
 
 **Response `200`**
 ```json

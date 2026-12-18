@@ -34,6 +34,40 @@ describe('GET /api/events', () => {
     expect(res.body.pagination.total).toBe(3);
   });
 
+  it('uses documented pagination defaults and accepts the maximum limit', async () => {
+    const defaults = await request(app).get('/api/events');
+    expect(defaults.status).toBe(200);
+    expect(defaults.body.pagination.page).toBe(1);
+    expect(defaults.body.pagination.limit).toBe(20);
+
+    const maximum = await request(app).get('/api/events?limit=100');
+    expect(maximum.status).toBe(200);
+    expect(maximum.body.pagination.limit).toBe(100);
+  });
+
+  it('rejects malformed, repeated, unsafe, and out-of-range pagination before querying', async () => {
+    const querySpy = jest.spyOn(mockPool, 'query');
+    const invalidUrls = [
+      '/api/events?page=2abc',
+      '/api/events?page=1.5',
+      '/api/events?limit=0',
+      '/api/events?limit=101',
+      '/api/events?page=1&page=2',
+      '/api/events?limit=10&limit=20',
+      '/api/events?page=9007199254740992',
+      '/api/events?page=90071992547410&limit=100',
+    ];
+
+    for (const url of invalidUrls) {
+      querySpy.mockClear();
+      const response = await request(app).get(url);
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('invalid_pagination');
+      expect(querySpy).not.toHaveBeenCalled();
+    }
+    querySpy.mockRestore();
+  });
+
   it('filters by org_id', async () => {
     const res = await request(app).get('/api/events?org_id=org-a');
     expect(res.status).toBe(200);
