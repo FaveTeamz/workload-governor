@@ -175,6 +175,8 @@ migrations:
   lockTimeoutMs: 60000
   backoffLimit: 1
   activeDeadlineSeconds: 600
+  # -- Automatically remove completed or failed migration Jobs after this many seconds
+  ttlSecondsAfterFinished: 600
 
 # ─── Secrets via External Secrets Operator ───────────────────────────────────
 externalSecrets:
