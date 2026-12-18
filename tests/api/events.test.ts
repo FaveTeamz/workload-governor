@@ -53,3 +53,39 @@ describe('GET /api/events', () => {
     expect(res.body.pagination.hasMore).toBe(true);
   });
 });
+
+describe('GET /api/events/counts/by-ledger', () => {
+  it('includes boundary events and zero-count intervals in bounded buckets', async () => {
+    await insertEvent('assigned', 4, 'org-a');
+    await insertEvent('completed', 10, 'org-b');
+    const response = await request(app).get(
+      '/api/events/counts/by-ledger?start_ledger=1&end_ledger=10&bucket_width=3',
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.buckets).toEqual([
+      { start_ledger: 1, end_ledger: 3, event_count: 3 },
+      { start_ledger: 4, end_ledger: 6, event_count: 1 },
+      { start_ledger: 7, end_ledger: 9, event_count: 0 },
+      { start_ledger: 10, end_ledger: 10, event_count: 1 },
+    ]);
+  });
+
+  it('rejects invalid and excessive ranges before querying the database', async () => {
+    const querySpy = jest.spyOn(mockPool, 'query');
+    querySpy.mockClear();
+    const invalid = await request(app).get(
+      '/api/events/counts/by-ledger?start_ledger=10&end_ledger=1&bucket_width=1',
+    );
+    expect(invalid.status).toBe(400);
+    expect(querySpy).not.toHaveBeenCalled();
+
+    const excessive = await request(app).get(
+      '/api/events/counts/by-ledger?start_ledger=1&end_ledger=1001&bucket_width=1',
+    );
+    expect(excessive.status).toBe(400);
+    expect(excessive.body.error).toBe('too_many_buckets');
+    expect(querySpy).not.toHaveBeenCalled();
+    querySpy.mockRestore();
+  });
+});
