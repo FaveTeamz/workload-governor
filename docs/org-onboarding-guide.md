@@ -312,3 +312,6 @@ Use this checklist to track progress. Copy it into a GitHub issue when starting 
 | Emergency cap increase | [docs/runbooks/cap-emergency-increase.md](runbooks/cap-emergency-increase.md) |
 | Incident response | [docs/runbooks/incident-response.md](runbooks/incident-response.md) |
 | General questions | Open a GitHub issue or contact the platform admin team |
+
+For delivery ID, attempt, retry, and dead-letter replay semantics, see the
+[Outbound webhook delivery guide](webhook-delivery.md).
