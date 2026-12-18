@@ -330,7 +330,7 @@ export function ContributorProfilePage() {
   const navigate    = useNavigate();
   const wallet      = useWallet();
 
-  const { profile, state, error, refresh } = useContributorProfile(API_BASE, address);
+  const { profile, state, error, refresh, lastUpdated, isRefreshing } = useContributorProfile(API_BASE, address);
 
   const isOwnProfile =
     !!wallet.publicKey &&
@@ -373,7 +373,7 @@ export function ContributorProfilePage() {
     );
   }
 
-  if (state === 'error') {
+  if (state === 'error' && !profile) {
     return (
       <main className="cpp" id="main-content" tabIndex={-1}>
         <ErrorState
@@ -408,6 +408,26 @@ export function ContributorProfilePage() {
         </div>
 
         <div className="cpp-header__actions">
+          <div className="cpp-refresh">
+            {lastUpdated && (
+              <span className="cpp-refresh__timestamp" data-testid="last-refreshed">
+                Last updated{' '}
+                <time dateTime={lastUpdated.toISOString()} title={lastUpdated.toISOString()}>
+                  {relativeTime(lastUpdated.toISOString())}
+                </time>
+              </span>
+            )}
+            <button
+              className="btn btn-secondary cpp-refresh__btn"
+              onClick={refresh}
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
+              type="button"
+              aria-label="Refresh profile"
+            >
+              {isRefreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
           <button
             className={`btn ${shareCopied ? 'btn-secondary cpp-share-btn--copied' : 'btn-secondary'} cpp-share-btn`}
             onClick={handleShare}
@@ -428,6 +448,13 @@ export function ContributorProfilePage() {
           </button>
         </div>
       </div>
+
+      {state === 'error' && (
+        <div className="cpp-refresh-error" role="alert">
+          Unable to refresh profile. Showing the last successfully loaded data
+          {lastUpdated ? ` from ${relativeTime(lastUpdated.toISOString())}` : ''}.
+        </div>
+      )}
 
       {/* ── Global cap gauge ───────────────────────────────────────────── */}
       <section className="cpp-gauge-section" aria-label="Global application cap">
