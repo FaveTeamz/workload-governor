@@ -49,6 +49,21 @@ fn require_valid_org_id(env: &Env, org_id: &Symbol) {
     }
 }
 
+fn calculate_proposal_expiry(current_ledger: u32) -> Result<u32, ContractError> {
+    current_ledger
+        .checked_add(storage::PROPOSAL_TTL_LEDGERS)
+        .ok_or(ContractError::ProposalDeadlineOverflow)
+}
+
+fn governance_vote_status(yes_votes: u32, no_votes: u32) -> (bool, bool) {
+    let yes = u64::from(yes_votes);
+    let total = yes + u64::from(no_votes);
+    (
+        total >= u64::from(storage::PROPOSAL_QUORUM_ORGS),
+        yes * 2 > total,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Internal helper: require admin auth, supporting multi-sig (#603)
 // ---------------------------------------------------------------------------
@@ -506,8 +521,13 @@ impl WorkloadGovernor {
             panic_with_error!(env, ContractError::UnauthorizedMaintainer);
         }
 
+        let expires_at = match calculate_proposal_expiry(env.ledger().sequence()) {
+            Ok(expires_at) => expires_at,
+            Err(error) => panic_with_error!(env, error),
+        };
+        // Calculate the deadline before allocating an ID so overflow leaves the
+        // proposal counter, storage, and event stream untouched.
         let proposal_id = storage::next_proposal_id(&env);
-        let expires_at = env.ledger().sequence() + storage::PROPOSAL_TTL_LEDGERS;
 
         let proposal = storage::GovernanceProposal {
             proposer: maintainer.clone(),
@@ -557,8 +577,12 @@ impl WorkloadGovernor {
         if storage::has_voted(&env, proposal_id, &maintainer) {
             panic_with_error!(env, ContractError::AlreadyVoted);
         }
+        if storage::organization_has_voted(&env, proposal_id, &org_id) {
+            panic_with_error!(env, ContractError::OrganizationAlreadyVoted);
+        }
 
         storage::set_voted(&env, proposal_id, &maintainer);
+        storage::set_organization_voted(&env, proposal_id, &org_id);
 
         if approve {
             proposal.yes_votes += 1;
@@ -576,7 +600,7 @@ impl WorkloadGovernor {
     /// Execution conditions (must ALL be true):
     /// - Proposal exists and has not expired.
     /// - Proposal has not already been executed.
-    /// - Total votes (yes + no) >= `PROPOSAL_QUORUM_ORGS` (3).
+    /// - Votes come from at least `PROPOSAL_QUORUM_ORGS` (3) distinct organisations.
     /// - yes_votes > 50% of total votes.
     ///
     /// On success:
@@ -592,17 +616,22 @@ impl WorkloadGovernor {
             None => panic_with_error!(env, ContractError::ProposalNotFound),
         };
 
+        if proposal.executed {
+            panic_with_error!(env, ContractError::ProposalAlreadyExecuted);
+        }
+
         if env.ledger().sequence() > proposal.expires_at {
             panic_with_error!(env, ContractError::ProposalExpired);
         }
 
-        let total_votes = proposal.yes_votes + proposal.no_votes;
-        if total_votes < storage::PROPOSAL_QUORUM_ORGS {
+        let (has_quorum, has_majority) =
+            governance_vote_status(proposal.yes_votes, proposal.no_votes);
+        if !has_quorum {
             panic_with_error!(env, ContractError::QuorumNotMet);
         }
 
-        // yes_votes must be strictly greater than 50% → yes > total / 2
-        if proposal.yes_votes * 2 <= total_votes {
+        // Approval remains strict: an exact tie does not pass.
+        if !has_majority {
             panic_with_error!(env, ContractError::InsufficientApproval);
         }
 

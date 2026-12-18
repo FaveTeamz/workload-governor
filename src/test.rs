@@ -830,6 +830,33 @@ fn unit_set_admin_threshold_event_emitted() {
 // ===========================================================================
 
 #[test]
+fn unit_proposal_expiry_uses_checked_ledger_arithmetic() {
+    let duration = crate::storage::PROPOSAL_TTL_LEDGERS;
+    assert_eq!(
+        crate::calculate_proposal_expiry(u32::MAX - duration),
+        Ok(u32::MAX)
+    );
+    assert_eq!(
+        crate::calculate_proposal_expiry(u32::MAX - duration + 1),
+        Err(ContractError::ProposalDeadlineOverflow)
+    );
+}
+
+#[test]
+fn unit_governance_quorum_and_majority_arithmetic_is_widened_and_strict() {
+    assert_eq!(crate::governance_vote_status(2, 2), (true, false));
+    assert_eq!(crate::governance_vote_status(2, 1), (true, true));
+    assert_eq!(
+        crate::governance_vote_status(u32::MAX, u32::MAX),
+        (true, false)
+    );
+    assert_eq!(
+        crate::governance_vote_status(u32::MAX, u32::MAX - 1),
+        (true, true)
+    );
+}
+
+#[test]
 fn unit_propose_cap_change_creates_proposal() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
@@ -861,17 +888,36 @@ fn unit_vote_cap_change_records_votes() {
     let m1 = Address::generate(&t.env);
     let m2 = Address::generate(&t.env);
     let m3 = Address::generate(&t.env);
+    let org1 = t.org("gov1");
+    let org2 = t.org("gov2");
+    let org3 = t.org("gov3");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org1);
+    t.client.register_maintainer(&admin, &m2, &org2);
+    t.client.register_maintainer(&admin, &m3, &org3);
+
+    let proposal_id = t.client.propose_cap_change(&m1, &org1, &20u32);
+    t.client.vote_cap_change(&m1, &org1, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org2, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org3, &proposal_id, &false);
+    // 2 yes, 1 no across three distinct organisations.
+}
+
+#[test]
+#[should_panic]
+fn unit_vote_cap_change_rejects_second_maintainer_from_same_org() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m1b = Address::generate(&t.env);
     let org = t.org("gov");
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
+    t.client.register_maintainer(&admin, &m1b, &org);
 
     let proposal_id = t.client.propose_cap_change(&m1, &org, &20u32);
     t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m3, &org, &proposal_id, &false);
-    // 2 yes, 1 no — verify no panic
+    t.client.vote_cap_change(&m1b, &org, &proposal_id, &false);
 }
 
 #[test]
@@ -915,16 +961,18 @@ fn unit_execute_cap_change_insufficient_approval() {
     let m1 = Address::generate(&t.env);
     let m2 = Address::generate(&t.env);
     let m3 = Address::generate(&t.env);
-    let org = t.org("gov");
+    let org1 = t.org("gov1");
+    let org2 = t.org("gov2");
+    let org3 = t.org("gov3");
     t.client.initialize(&admin);
-    t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
+    t.client.register_maintainer(&admin, &m1, &org1);
+    t.client.register_maintainer(&admin, &m2, &org2);
+    t.client.register_maintainer(&admin, &m3, &org3);
 
-    let proposal_id = t.client.propose_cap_change(&m1, &org, &20u32);
-    t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m2, &org, &proposal_id, &false);
-    t.client.vote_cap_change(&m3, &org, &proposal_id, &false);
+    let proposal_id = t.client.propose_cap_change(&m1, &org1, &20u32);
+    t.client.vote_cap_change(&m1, &org1, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org2, &proposal_id, &false);
+    t.client.vote_cap_change(&m3, &org3, &proposal_id, &false);
     t.client.execute_cap_change(&m1, &proposal_id); // InsufficientApproval
 }
 
@@ -936,20 +984,22 @@ fn unit_execute_cap_change_full_lifecycle() {
     let m1 = Address::generate(&t.env);
     let m2 = Address::generate(&t.env);
     let m3 = Address::generate(&t.env);
-    let org = t.org("gov");
+    let org1 = t.org("gov1");
+    let org2 = t.org("gov2");
+    let org3 = t.org("gov3");
     let contributor = Address::generate(&t.env);
     t.client.initialize(&admin);
-    t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
+    t.client.register_maintainer(&admin, &m1, &org1);
+    t.client.register_maintainer(&admin, &m2, &org2);
+    t.client.register_maintainer(&admin, &m3, &org3);
 
     // Default cap is 15
     assert_eq!(t.client.get_global_cap(), 15u32);
 
-    let proposal_id = t.client.propose_cap_change(&m1, &org, &25u32);
-    t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    let proposal_id = t.client.propose_cap_change(&m1, &org1, &25u32);
+    t.client.vote_cap_change(&m1, &org1, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org2, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org3, &proposal_id, &true);
     t.client.execute_cap_change(&m1, &proposal_id);
 
     // Cap must now be 25
@@ -957,15 +1007,45 @@ fn unit_execute_cap_change_full_lifecycle() {
 
     // Verify new cap is enforced — contributor can submit up to 25 applications
     for i in 1u32..=25 {
-        t.client.apply_for_issue(&contributor, &org, &i);
+        t.client.apply_for_issue(&contributor, &org1, &i);
     }
     assert_eq!(t.client.get_global_application_count(&contributor), 25);
 
     // 26th must fail
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        t.client.apply_for_issue(&contributor, &org, &26u32);
+        t.client.apply_for_issue(&contributor, &org1, &26u32);
     }));
     assert!(result.is_err(), "Expected GlobalApplicationLimitReached at new cap");
+}
+
+#[test]
+fn unit_execute_cap_change_rejects_replay_without_new_event() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let org1 = t.org("gov1");
+    let org2 = t.org("gov2");
+    let org3 = t.org("gov3");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org1);
+    t.client.register_maintainer(&admin, &m2, &org2);
+    t.client.register_maintainer(&admin, &m3, &org3);
+
+    let proposal_id = t.client.propose_cap_change(&m1, &org1, &20u32);
+    t.client.vote_cap_change(&m1, &org1, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org2, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org3, &proposal_id, &true);
+    t.client.execute_cap_change(&m1, &proposal_id);
+    let events_after_first_execution = t.env.events().all().len();
+
+    let replay = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        t.client.execute_cap_change(&m1, &proposal_id);
+    }));
+    assert!(replay.is_err());
+    assert_eq!(t.client.get_global_cap(), 20u32);
+    assert_eq!(t.env.events().all().len(), events_after_first_execution);
 }
 
 #[test]
@@ -977,22 +1057,25 @@ fn unit_multiple_proposals_independent() {
     let m2 = Address::generate(&t.env);
     let m3 = Address::generate(&t.env);
     let m4 = Address::generate(&t.env);
-    let org = t.org("gov");
+    let org1 = t.org("gov1");
+    let org2 = t.org("gov2");
+    let org3 = t.org("gov3");
+    let org4 = t.org("gov4");
     t.client.initialize(&admin);
-    t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
-    t.client.register_maintainer(&admin, &m4, &org);
+    t.client.register_maintainer(&admin, &m1, &org1);
+    t.client.register_maintainer(&admin, &m2, &org2);
+    t.client.register_maintainer(&admin, &m3, &org3);
+    t.client.register_maintainer(&admin, &m4, &org4);
 
-    let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
-    let p2 = t.client.propose_cap_change(&m2, &org, &30u32);
+    let p1 = t.client.propose_cap_change(&m1, &org1, &20u32);
+    let p2 = t.client.propose_cap_change(&m2, &org2, &30u32);
     assert_eq!(p1, 1u32);
     assert_eq!(p2, 2u32);
 
     // Vote on p1 and execute it
-    t.client.vote_cap_change(&m1, &org, &p1, &true);
-    t.client.vote_cap_change(&m2, &org, &p1, &true);
-    t.client.vote_cap_change(&m3, &org, &p1, &true);
+    t.client.vote_cap_change(&m1, &org1, &p1, &true);
+    t.client.vote_cap_change(&m2, &org2, &p1, &true);
+    t.client.vote_cap_change(&m3, &org3, &p1, &true);
     t.client.execute_cap_change(&m1, &p1);
     assert_eq!(t.client.get_global_cap(), 20u32);
 }
