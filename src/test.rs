@@ -1005,6 +1005,23 @@ fn unit_governance_default_cap_is_15() {
     assert_eq!(t.client.get_global_cap(), 15u32);
 }
 
+#[test]
+fn unit_org_assignment_limit_query_matches_enforcement_source() {
+    use crate::storage::set_global_cap_override;
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let org = t.org("limit");
+    t.client.initialize(&admin);
+    let events_before = t.env.events().all().len();
+
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
+    set_global_cap_override(&t.env, 1);
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
+    assert_eq!(t.env.events().all().len(), events_before);
+}
+
 // ---------------------------------------------------------------------------
 // PROPERTY-BASED TESTS
 // ---------------------------------------------------------------------------

@@ -28,33 +28,72 @@ export function getTable(name: string): Row[] {
 
 // ---------- condition evaluator -----------------------------------------
 
+function splitTopLevel(expression: string, operator: 'AND' | 'OR'): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expression.length; i += 1) {
+    if (expression[i] === '(') depth += 1;
+    else if (expression[i] === ')') depth -= 1;
+    else if (
+      depth === 0 &&
+      expression.slice(i, i + operator.length + 2).toUpperCase() === ` ${operator} `
+    ) {
+      parts.push(expression.slice(start, i).trim());
+      i += operator.length + 1;
+      start = i + 1;
+    }
+  }
+  if (parts.length === 0) return [expression.trim()];
+  parts.push(expression.slice(start).trim());
+  return parts;
+}
+
 function evalCond(row: Row, cond: string, params: unknown[]): boolean {
+  let expression = cond.trim();
+  while (expression.startsWith('(') && expression.endsWith(')')) {
+    let depth = 0;
+    let enclosesAll = true;
+    for (let i = 0; i < expression.length; i += 1) {
+      if (expression[i] === '(') depth += 1;
+      else if (expression[i] === ')') depth -= 1;
+      if (depth === 0 && i < expression.length - 1) {
+        enclosesAll = false;
+        break;
+      }
+    }
+    if (!enclosesAll) break;
+    expression = expression.slice(1, -1).trim();
+  }
+  const orParts = splitTopLevel(expression, 'OR');
+  if (orParts.length > 1) return orParts.some((part) => evalCond(row, part, params));
+  const andParts = splitTopLevel(expression, 'AND');
+  if (andParts.length > 1) return andParts.every((part) => evalCond(row, part, params));
+
   // col = $n
-  let m = cond.match(/^(\w+)\s*=\s*\$(\d+)$/i);
+  let m = expression.match(/^(\w+)\s*=\s*\$(\d+)$/i);
   if (m) return String(row[m[1]]) === String(params[+m[2] - 1]);
   // col ILIKE $n
-  m = cond.match(/^(\w+)\s+ILIKE\s+\$(\d+)$/i);
+  m = expression.match(/^(\w+)\s+ILIKE\s+\$(\d+)$/i);
   if (m) {
     const pattern = String(params[+m[2] - 1]).replace(/%/g, '');
     return String(row[m[1]] ?? '').toLowerCase().includes(pattern.toLowerCase());
   }
   // col > $n  (numeric greater-than, used for cursor pagination)
-  m = cond.match(/^(\w+)\s*>\s*\$(\d+)$/i);
+  m = expression.match(/^(\w+)\s*>\s*\$(\d+)$/i);
   if (m) return Number(row[m[1]]) > Number(params[+m[2] - 1]);
-  // col >= $n
-  m = cond.match(/^(\w+)\s*>=\s*\$(\d+)$/i);
+  m = expression.match(/^(\w+)\s*<\s*\$(\d+)$/i);
+  if (m) return Number(row[m[1]]) < Number(params[+m[2] - 1]);
+  m = expression.match(/^(\w+)\s*>=\s*\$(\d+)$/i);
   if (m) return new Date(row[m[1]] as string) >= (params[+m[2] - 1] as Date);
-  // col <= $n
-  m = cond.match(/^(\w+)\s*<=\s*\$(\d+)$/i);
+  m = expression.match(/^(\w+)\s*<=\s*\$(\d+)$/i);
   if (m) return new Date(row[m[1]] as string) <= (params[+m[2] - 1] as Date);
   return true;
 }
 
 function filterRows(rows: Row[], where: string | undefined, params: unknown[]): Row[] {
   if (!where) return rows.slice();
-  return rows.filter((row) =>
-    where.split(/ AND /i).every((c) => evalCond(row, c.trim(), params)),
-  );
+  return rows.filter((row) => evalCond(row, where, params));
 }
 
 // ---------- query engine ------------------------------------------------
@@ -144,7 +183,7 @@ export function runQuery(sql: string, params: unknown[] = []): { rows: Row[] } {
   }
 
   // ---- SELECT COUNT(*) ----
-  m = s.match(/^SELECT COUNT\(\*\) as (\w+) FROM (\w+)(?: WHERE (.+?))?$/i);
+  m = s.match(/^SELECT COUNT\(\*\)(?:::\w+)?\s+AS\s+(\w+) FROM (\w+)(?: WHERE (.+?))?$/i);
   if (m) {
     const [, alias, tableName, where] = m;
     const rows = filterRows(tbl(tableName), where, params);
@@ -153,16 +192,37 @@ export function runQuery(sql: string, params: unknown[] = []): { rows: Row[] } {
 
   // ---- SELECT * / SELECT col,... ----
   // Capture: SELECT <cols> FROM <table> [WHERE <cond>] [ORDER BY ...] [LIMIT $n [OFFSET $m]]
-  m = s.match(/^SELECT (.+?) FROM (\w+)(?:\s+WHERE (.+?))?(?:\s+ORDER BY .+?)?(?:\s+LIMIT \$(\d+)(?:\s+OFFSET \$(\d+))?)?$/i);
+  m = s.match(/^SELECT (.+?) FROM (\w+)(?:\s+WHERE (.+?))?(?:\s+ORDER BY (.+?)\s+LIMIT)?(?:\s+LIMIT \$(\d+)(?:\s+OFFSET \$(\d+))?)?$/i);
   if (m) {
-    const [, , tableName, where, limitIdx, offsetIdx] = m;
+    const [, selectClause, tableName, where, orderClause, limitIdx, offsetIdx] = m;
     let rows = filterRows(tbl(tableName), where, params);
+    if (orderClause) {
+      const orderFields = orderClause.split(',').map((field) => {
+        const [, column, direction] = field.trim().match(/^(\w+)(?:\s+(ASC|DESC))?$/i) ?? [];
+        return { column, descending: direction?.toUpperCase() === 'DESC' };
+      });
+      rows.sort((left, right) => {
+        for (const { column, descending } of orderFields) {
+          const a = left[column];
+          const b = right[column];
+          const comparison = typeof a === 'number' && typeof b === 'number'
+            ? a - b
+            : String(a).localeCompare(String(b));
+          if (comparison !== 0) return descending ? -comparison : comparison;
+        }
+        return 0;
+      });
+    }
     if (limitIdx) {
       const limit = params[+limitIdx - 1] as number;
       const offset = offsetIdx ? (params[+offsetIdx - 1] as number) : 0;
       rows = rows.slice(offset, offset + limit);
     }
-    return { rows };
+    const projection = selectClause.split(',').map((field) => {
+      const [, column, alias] = field.trim().match(/^(\w+)(?:\s+AS\s+(\w+))?$/i) ?? [];
+      return { column, alias: alias ?? column };
+    });
+    return { rows: rows.map((row) => Object.fromEntries(projection.map(({ column, alias }) => [alias, row[column]]))) };
   }
 
   // ---- UPDATE ----
