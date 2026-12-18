@@ -1081,6 +1081,34 @@ fn unit_governance_default_cap_is_15() {
     assert_eq!(t.client.get_global_cap(), 15u32);
 }
 
+#[test]
+fn unit_remaining_application_capacity_saturates_without_mutating_state() {
+    use crate::storage::set_global_cap_override;
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("capacity");
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+
+    let count_before = t.client.get_global_application_count(&contributor);
+    let events_before = t.env.events().all().len();
+    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 13);
+
+    set_global_cap_override(&t.env, 2);
+    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 0);
+    set_global_cap_override(&t.env, 1);
+    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 0);
+
+    assert_eq!(t.client.get_global_application_count(&contributor), count_before);
+    assert!(t.client.has_applied(&contributor, &org, &1u32));
+    assert!(t.client.has_applied(&contributor, &org, &2u32));
+    assert_eq!(t.env.events().all().len(), events_before);
+}
+
 // ---------------------------------------------------------------------------
 // UNIT TESTS — #1218: complete_assignment maintainer authorization
 // ---------------------------------------------------------------------------

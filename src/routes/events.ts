@@ -16,6 +16,13 @@ import { subscribeToLiveEvents } from '../services/event-bus';
 
 const router = Router();
 
+function parsePaginationValue(value: unknown, fallback: number): number | null {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 router.get('/stream', (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -36,6 +43,25 @@ router.get('/stream', (req: Request, res: Response) => {
 
 // GET /api/events?org_id=&limit=&offset=&event_type=&start_date=&end_date=
 router.get('/', async (req: Request, res: Response) => {
+  const query = req.query as Record<string, unknown>;
+  const page = parsePaginationValue(query.page, 1);
+  const limit = parsePaginationValue(query.limit, 20);
+  if (page === null || limit === null || limit > 100) {
+    res.status(400).json({
+      error: 'invalid_pagination',
+      message: 'page must be a positive safe integer; limit must be a positive integer from 1 to 100',
+    });
+    return;
+  }
+  const offset = (page - 1) * limit;
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(offset + limit)) {
+    res.status(400).json({
+      error: 'invalid_pagination',
+      message: 'page and limit produce an unsafe offset',
+    });
+    return;
+  }
+
   const {
     org_id,
     contributor,
@@ -43,13 +69,6 @@ router.get('/', async (req: Request, res: Response) => {
     start_date,
     end_date,
   } = req.query as Record<string, string | undefined>;
-
-  const rawPage  = parseInt(String(req.query['page']  ?? '1'),  10);
-  const rawLimit = parseInt(String(req.query['limit'] ?? '20'), 10);
-
-  const page  = Math.max(rawPage,  1);
-  const limit = Math.min(Math.max(rawLimit, 1), 100);
-  const offset = (page - 1) * limit;
 
   const conditions: string[] = [];
   const params: unknown[] = [];

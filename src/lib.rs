@@ -678,6 +678,15 @@ impl WorkloadGovernor {
         storage::get_effective_global_cap(&env)
     }
 
+    /// Returns remaining slots under the current global pending-application cap.
+    /// This is `max(cap - current_count, 0)`, based on the authoritative count.
+    /// A positive result does not guarantee that a particular issue is eligible:
+    /// duplicate applications and other operation checks still apply.
+    pub fn get_remaining_application_capacity(env: Env, contributor: Address) -> u32 {
+        storage::get_effective_global_cap(&env)
+            .saturating_sub(storage::get_global_app_count(&env, &contributor))
+    }
+
     /// Returns the configured application TTL extension threshold.
     pub fn get_app_ttl_threshold_ledgers(env: Env) -> u32 {
         storage::get_app_ttl_threshold_ledgers(&env)
