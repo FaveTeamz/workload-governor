@@ -891,6 +891,103 @@ fn unit_vote_cap_change_duplicate_vote() {
 }
 
 #[test]
+fn unit_vote_cap_change_rejects_votes_after_execution_without_mutation() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let voters: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&t.env)).collect();
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    for voter in &voters {
+        t.client.register_maintainer(&admin, voter, &org);
+    }
+
+    let proposal_id = t.client.propose_cap_change(&voters[0], &org, &20u32);
+    for voter in voters.iter().take(3) {
+        t.client.vote_cap_change(voter, &org, &proposal_id, &true);
+    }
+    t.client.execute_cap_change(&voters[0], &proposal_id);
+    let before = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert!(before.executed);
+    assert_eq!(before.yes_votes, 3);
+    assert_eq!(before.no_votes, 0);
+    assert!(!t.client.has_voted_on_cap_change(&proposal_id, &voters[3]));
+
+    let result = t
+        .client
+        .try_vote_cap_change(&voters[3], &org, &proposal_id, &false);
+    assert_eq!(
+        result,
+        Err(soroban_sdk::Error::from_contract_error(
+            ContractError::ProposalAlreadyExecuted as u32
+        ))
+    );
+    let after = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(after.yes_votes, before.yes_votes);
+    assert_eq!(after.no_votes, before.no_votes);
+    assert!(after.executed);
+    assert!(!t.client.has_voted_on_cap_change(&proposal_id, &voters[3]));
+}
+
+#[test]
+fn unit_cap_change_proposal_snapshot_tracks_state_and_missing_ids_are_read_only() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    for maintainer in [&m1, &m2, &m3] {
+        t.client.register_maintainer(&admin, maintainer, &org);
+    }
+
+    let proposal_id = t.client.propose_cap_change(&m1, &org, &25u32);
+    let proposed = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(proposed.proposer, m1);
+    assert_eq!(proposed.new_global_cap, 25);
+    assert_eq!(proposed.yes_votes, 0);
+    assert_eq!(proposed.no_votes, 0);
+    assert!(!proposed.executed);
+
+    t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    t.client.execute_cap_change(&m1, &proposal_id);
+    let executed = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(executed.yes_votes, 3);
+    assert!(executed.executed);
+
+    assert!(t.client.get_cap_change_proposal(&99u32).is_none());
+    assert!(t.client.get_cap_change_proposal(&99u32).is_none());
+}
+
+#[test]
+fn unit_has_voted_on_cap_change_is_scoped_by_proposal_and_maintainer() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org);
+    t.client.register_maintainer(&admin, &m2, &org);
+
+    let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
+    let p2 = t.client.propose_cap_change(&m2, &org, &30u32);
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m1));
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&p2, &m1));
+
+    t.client.vote_cap_change(&m1, &org, &p1, &true);
+    t.client.vote_cap_change(&m2, &org, &p2, &false);
+    assert!(t.client.has_voted_on_cap_change(&p1, &m1));
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&p2, &m1));
+    assert!(t.client.has_voted_on_cap_change(&p2, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&99u32, &m1));
+}
+
+#[test]
 #[should_panic]
 fn unit_execute_cap_change_insufficient_quorum() {
     // Only 1 vote — quorum of 3 not met
