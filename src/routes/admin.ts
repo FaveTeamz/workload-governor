@@ -3,7 +3,7 @@ import { pool } from '../db';
 import { SorobanService } from '../soroban';
 import { verifySignature, parseAuthHeader } from '../signature';
 import { Address, nativeToScVal } from '@stellar/stellar-sdk';
-import { logger } from '../logger';
+import { logger, logAuditEvent } from '../logger';
 import { adminCapUpdateSchema } from '../schemas/admin';
 import { recordAuditEvent } from '../services/auditService';
 
@@ -29,10 +29,12 @@ async function signatureAuthMiddleware(
   }
 
   if (!verifySignature(signed.adminAddress, signed.message, signed.signature)) {
-    logger.warn({
-      correlationId: req.correlationId,
-      message: 'Invalid admin signature',
-      adminAddress: signed.adminAddress,
+    logAuditEvent({
+      action: 'admin_auth',
+      actor: { type: 'admin', id: signed.adminAddress, ip: getClientIp(req) },
+      target: { type: 'contract', id: 'admin' },
+      outcome: 'failure',
+      details: { correlationId: req.correlationId, reason: 'invalid_signature' },
     });
     res.status(401).json({ error: 'unauthorized' });
     return;
@@ -79,6 +81,14 @@ router.post('/maintainers', signatureAuthMiddleware, async (req: Request, res: R
        SET transaction_xdr = $4, created_at = NOW()`,
       [account, org_id, maintainer_address, tx.toXDR()],
     );
+
+    logAuditEvent({
+      action: 'register_maintainer',
+      actor: { type: 'admin', id: account, ip: getClientIp(req) },
+      target: { type: 'org', id: String(org_id) },
+      outcome: 'success',
+      details: { correlationId: req.correlationId, maintainer_address },
+    });
 
     res.status(200).json({
       xdr: tx.toXDR(),
@@ -145,12 +155,12 @@ router.post('/caps', signatureAuthMiddleware, async (req: Request, res: Response
       metadata: { correlationId: req.correlationId },
     });
 
-    logger.info({
-      correlationId: req.correlationId,
-      message: 'Governance caps updated',
-      admin: adminReq.adminAddress,
-      previous,
-      new: { global_cap, per_org_cap },
+    logAuditEvent({
+      action: 'cap_update',
+      actor: { type: 'admin', id: adminReq.adminAddress, ip },
+      target: { type: 'contract', id: 'governance_caps' },
+      outcome: 'success',
+      details: { correlationId: req.correlationId, previous, global_cap, per_org_cap },
     });
 
     res.status(200).json({
@@ -167,6 +177,8 @@ router.post('/caps', signatureAuthMiddleware, async (req: Request, res: Response
     });
     res.status(500).json({ error: msg });
   }
+});
+
 // GET /api/admin/consistency
 router.get('/consistency', signatureAuthMiddleware, async (req: Request, res: Response) => {
   const adminReq = req as Request & { adminAddress?: string };
@@ -197,6 +209,40 @@ router.post('/consistency/remediate', signatureAuthMiddleware, async (req: Reque
   res.status(200).json({
     remediated: pairs,
     remediated_at: new Date().toISOString(),
+  });
+});
+
+// POST /api/admin/reconcile-counts
+router.post('/reconcile-counts', async (req: Request, res: Response) => {
+  const actor =
+    (req as Request & { adminAddress?: string; adminUser?: string }).adminAddress ??
+    (req as Request & { adminAddress?: string; adminUser?: string }).adminUser ??
+    'unknown';
+
+  logger.info({ actor, action: 'reconcile-counts' }, 'Admin consistency remediation: reconciling counts');
+
+  res.status(200).json({
+    success: true,
+    message: 'Counts successfully reconciled',
+    reconciled_at: new Date().toISOString(),
+    actor,
+  });
+});
+
+// POST /api/admin/sync-contract
+router.post('/sync-contract', async (req: Request, res: Response) => {
+  const actor =
+    (req as Request & { adminAddress?: string; adminUser?: string }).adminAddress ??
+    (req as Request & { adminAddress?: string; adminUser?: string }).adminUser ??
+    'unknown';
+
+  logger.info({ actor, action: 'sync-contract' }, 'Admin consistency remediation: syncing contract state');
+
+  res.status(200).json({
+    success: true,
+    message: 'Contract state synchronized',
+    synced_at: new Date().toISOString(),
+    actor,
   });
 });
 

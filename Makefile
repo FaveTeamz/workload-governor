@@ -3,8 +3,8 @@
 # Standard developer commands for smart contract, backend, and frontend.
 # Run 'make help' for a list of all documented targets.
 
-.PHONY: all setup build build-wasm build-all test test-contract test-backend \
-        test-frontend test-all lint-all dev fuzz-list fuzz-build fuzz-apply \
+.PHONY: all setup hooks build build-wasm build-all bench test test-contract test-backend \
+        test-frontend test-all lint-all dev dev-frontend build-frontend fuzz-list fuzz-build fuzz-apply \
         fuzz-ci clean help
 
 # ---------------------------------------------------------------------------
@@ -36,6 +36,9 @@ all: build test ## Build and test contract (default)
 # Setup & Installation
 # ---------------------------------------------------------------------------
 
+hooks: ## Install local git pre-commit hooks
+	@node scripts/install-hooks.js
+
 setup: ## Install backend, frontend, and rust toolchain dependencies
 	@echo "==> Installing backend dependencies..."
 	npm --prefix backend install
@@ -43,6 +46,8 @@ setup: ## Install backend, frontend, and rust toolchain dependencies
 	npm --prefix frontend install
 	@echo "==> Checking cargo toolchain..."
 	cargo check --features testutils
+	@echo "==> Seeding local database with mock environment data..."
+	npm run db:seed || true
 
 # ---------------------------------------------------------------------------
 # Build Targets
@@ -74,10 +79,19 @@ test-contract: ## Run contract tests and verify storage key collision freedom
 test-backend: ## Run backend unit and integration tests
 	npm --prefix backend test
 
+dev-frontend: ## Start the Vite dev server for the frontend
+	npm --prefix frontend run dev
+
+build-frontend: ## Build the frontend with Vite into frontend/dist
+	npm --prefix frontend run build
+
 test-frontend: ## Run frontend test suite
 	npm --prefix frontend test
 
 test-all: test-contract test-backend test-frontend ## Run all test suites across contract, backend, and frontend
+
+bench: ## Leaderboard EXPLAIN ANALYZE benchmarks (needs DATABASE_URL); appends results to bench-results/
+	BENCH_RESULTS_FILE=bench-results/leaderboard.jsonl npx jest --config jest.config.ts --runInBand tests/perf
 
 # ---------------------------------------------------------------------------
 # Lint Targets

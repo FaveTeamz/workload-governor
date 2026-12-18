@@ -75,9 +75,96 @@ curl --fail-with-body --silent --show-error \
   -d '{"ttl_hours":1}'
 ```
 
-The response contains the replacement `id`, one-time `key`, `old_key_id`,
-`rotating_until`, and expiry. Capture the new plaintext only into the secret
-manager. Never include the response in a ticket or terminal transcript.
+Attach an IAM policy that grants `secretsmanager:GetSecretValue` only to the
+backend service's execution role. No human principal should have read access in
+production.
+
+### HashiCorp Vault
+
+```bash
+# Write the token
+vault kv put secret/workload-governor/admin-token value="$ADMIN_TOKEN"
+
+# Read it (e.g. from a deployment pipeline)
+ADMIN_TOKEN=$(vault kv get -field=value secret/workload-governor/admin-token)
+export ADMIN_TOKEN
+```
+
+### Summary — storage options
+
+| Method | Suitable for | Notes |
+|---|---|---|
+| Environment variable | Local dev, simple VMs | Token lives in process memory; ensure no core dumps |
+| `.env` file on disk | Single-server staging | Restrict permissions: `chmod 600 .env` |
+| AWS Secrets Manager | Production (AWS) | Rotate without redeployment; audit trail via CloudTrail |
+| HashiCorp Vault | Production (multi-cloud) | Dynamic secrets, fine-grained policies |
+| GitHub Actions Secrets | CI/CD pipelines | Masked in logs; rotate after any public fork |
+
+---
+
+## Key Permissions and Scope
+
+The `apiKeyAuth` middleware in `backend/src/app.ts` authenticates external organization maintainers and automated webhook publishers. It accepts authentication via `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `x-admin-token: <key>`.
+
+### Authentication & Authorization Specification (`apiKeyAuth`)
+
+| Feature | Mechanism / Rule | Failure Status |
+|---|---|---|
+| Header formats | `X-API-Key: <key>`, `Authorization: Bearer <key>`, or `x-admin-token: <key>` | `401 Unauthorized` |
+| Malformed Bearer | Empty tokens, missing scheme, or non-Bearer prefixes | `401 Unauthorized` |
+| Non-ASCII characters | Keys must be printable ASCII (`\x20-\x7E`); Unicode and control chars rejected | `401 Unauthorized` |
+| Expiration | Keys exceeding `expiresAt` timestamp rejected | `401 Unauthorized` |
+| Revocation | Keys marked `revoked: true` rejected | `403 Forbidden` |
+| Scope enforcement | Read-only keys blocked from mutation methods (`POST`, `PUT`, `PATCH`, `DELETE`) | `403 Forbidden` |
+| Timing attack mitigation | SHA-256 fixed-length hashing + `crypto.timingSafeEqual` constant-time comparison | Constant time |
+| Context decoration | Populates `req.org`, `req.apiKeyScopes`, and `req.rateLimitKey` | N/A |
+
+**Endpoints gated by `apiKeyAuth`**
+
+| Endpoint | Action |
+|---|---|
+| `POST /api/admin/maintainers` | Register a maintainer for an organisation |
+| `DELETE /api/admin/maintainers/:address` | Deregister a maintainer |
+
+Read endpoints (`GET /api/issues`, `GET /api/contributors/…`) do not require
+the token.
+
+**Access control recommendations**
+
+- Grant the token only to automated systems (CI/CD, backend service) and
+  designated operators.
+- Do not paste the token into chat, email, or shared documents.
+- Use separate tokens for staging and production environments — never share the
+  same value across environments.
+- If your deployment supports per-caller audit logging, route admin API calls
+  through a proxy that logs the originating identity before forwarding with the
+  token.
+
+---
+
+## Key Rotation Procedure
+
+Rotate the `ADMIN_TOKEN` on a regular schedule and immediately after any
+suspected compromise. A rotation replaces the live token with zero downtime by
+using a brief overlap window.
+
+### When to rotate
+
+| Trigger | Action |
+|---|---|
+| Routine (every 90 days) | Planned rotation following this procedure |
+| Personnel change | Rotate whenever someone with token access leaves |
+| Token exposed in logs or source control | Immediate rotation — see [Compromised Key Response](#compromised-key-response) |
+| Security audit finding | Rotate within 24 hours of confirmed finding |
+
+### Rotation steps
+
+1. Generate a new token:
+
+   ```bash
+   NEW_TOKEN=$(openssl rand -hex 32)
+   echo "New token: $NEW_TOKEN"
+   ```
 
 ### 3. Deploy and verify the replacement
 

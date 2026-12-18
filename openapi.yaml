@@ -81,6 +81,36 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/contributors/{address}:
+    get:
+      summary: Get contributor profile and workload status
+      description: Returns a contributor's current application workload, global cap, remaining quota, active assignments, per-organization workload, and completed tasks total.
+      operationId: getContributorProfile
+      tags:
+        - Contributors
+      parameters:
+        - name: address
+          in: path
+          required: true
+          description: Stellar G-address of the contributor
+          schema:
+            type: string
+            pattern: '^G[A-Z2-7]{55}$'
+            example: GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX
+      responses:
+        '200':
+          description: Contributor profile and workload state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContributorProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/admin/maintainers:
     post:
       summary: Register a maintainer (admin only)
@@ -366,11 +396,28 @@ paths:
             type: string
             enum: [cap_update, maintainer_register, api_key_created, api_key_revoked]
           description: Filter by audit event type
+        - name: action
+          in: query
+          schema:
+            type: string
+          description: Alias for event_type filter
         - name: actor
           in: query
           schema:
             type: string
           description: Filter by actor public key
+        - name: startDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Filter by minimum creation timestamp
+        - name: endDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Filter by maximum creation timestamp
         - name: limit
           in: query
           schema:
@@ -480,9 +527,47 @@ paths:
           required: true
           schema:
             type: string
+          description: Organization ID
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Number of issues to return per page (max 100)
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+          description: Number of issues to skip for pagination
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Base64-encoded cursor ("<ledger>:<id>") for cursor-based pagination
       responses:
         '200':
           description: List of issues
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Issue'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
     post:
       summary: Create issue for organization
       operationId: createOrgIssue
@@ -510,9 +595,65 @@ paths:
           required: true
           schema:
             type: string
+          description: Organization ID
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+          description: 1-based page number
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 50
+          description: Results per page (max 50)
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Base64-encoded cursor ("<ledger>:<id>") for cursor-based pagination
       responses:
         '200':
           description: List of applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  org_id:
+                    type: string
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                  applications:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        contributor:
+                          type: string
+                        issue_id:
+                          type: integer
+                        applied_at_ledger:
+                          type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /orgs/{orgId}/issues/{issueId}/apply:
     post:
@@ -566,9 +707,53 @@ paths:
           required: true
           schema:
             type: string
+          description: Organization ID
+        - name: contributor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filter by contributor Stellar address
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Results per page (max 100)
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+          description: Number of records to skip
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Base64-encoded cursor ("<ledger>:<id>") for cursor-based pagination
       responses:
         '200':
           description: List of assignments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Assignment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /orgs/{orgId}/events:
     get:
@@ -651,12 +836,47 @@ paths:
   /verify-xdr:
     post:
       summary: Verify signed XDR transaction
+      description: Validates a base64-encoded Stellar transaction envelope without submitting it to the network. Enforces 64 KB payload size limit and verifies network passphrase.
       operationId: postVerifyXdr
       tags:
         - Transactions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                xdr:
+                  type: string
+                  description: Base64-encoded signed Stellar transaction envelope (max 64 KB)
+                  example: AAAAAgAAAAA...
+                network:
+                  type: string
+                  enum: [testnet, mainnet]
+                  default: testnet
+                  description: Target Stellar network for validation
+              required:
+                - xdr
       responses:
         '200':
           description: Verification result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyXdrResponse'
+        '400':
+          description: Invalid XDR or network mismatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
   /api/contributors/{address}/applications:
     get:
@@ -747,6 +967,64 @@ components:
       required:
         - address
         - org_id
+
+    ContributorProfile:
+      type: object
+      properties:
+        address:
+          type: string
+          description: Stellar G-address of the contributor
+          example: GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX
+        globalPendingApplications:
+          type: integer
+          description: Current count of pending applications globally
+          example: 7
+        globalCap:
+          type: integer
+          description: Global maximum limit for pending applications
+          example: 15
+        remainingQuota:
+          type: integer
+          description: Remaining quota before reaching the global application cap
+          example: 8
+        activeAssignmentsCount:
+          type: integer
+          description: Total count of active issue assignments across all organizations
+          example: 2
+        organizations:
+          type: array
+          description: Breakdown of active assignments and caps by organization
+          items:
+            type: object
+            properties:
+              orgId:
+                type: string
+                description: Organization identifier
+                example: stellar
+              activeAssignments:
+                type: integer
+                description: Count of active assignments within this organization
+                example: 1
+              orgCap:
+                type: integer
+                description: Organization active assignment cap
+                example: 4
+            required:
+              - orgId
+              - activeAssignments
+              - orgCap
+        completedAssignmentsTotal:
+          type: integer
+          description: Lifetime total of completed issue assignments
+          example: 14
+      required:
+        - address
+        - globalPendingApplications
+        - globalCap
+        - remainingQuota
+        - activeAssignmentsCount
+        - organizations
+        - completedAssignmentsTotal
 
     Maintainer:
       type: object
@@ -991,7 +1269,8 @@ components:
           type: string
           description: Organization ID
         completed_count:
-          type: integer
+          type: string
+          pattern: '^[0-9]+$'
           description: Number of completed assignments in the given timeframe
       required:
         - contributor
@@ -1033,11 +1312,76 @@ components:
           type: string
           format: date-time
           description: Timestamp of the audit event
+        prev_hash:
+          type: string
+          nullable: true
+          description: SHA-256 hash of the preceding audit log entry in the chain
+        entry_hash:
+          type: string
+          nullable: true
+          description: SHA-256 digest of this entry payload ensuring tamper-evidence
+        signature:
+          type: string
+          nullable: true
+          description: Optional Ed25519 digital signature of the administrative actor
       required:
         - id
         - event_type
         - actor
         - created_at
+
+    VerifyXdrResponse:
+      type: object
+      properties:
+        valid:
+          type: boolean
+          description: Whether the transaction envelope is valid
+          example: true
+        hash:
+          type: string
+          description: Hex-encoded transaction hash
+          example: 3b1a8d0f8c...
+        fee:
+          type: string
+          description: Fee bid for the transaction
+          example: "100"
+        source:
+          type: string
+          description: Stellar address of the transaction source account
+          example: GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN
+        sequence:
+          type: string
+          nullable: true
+          description: Source account sequence number
+          example: "12345678"
+        operationCount:
+          type: integer
+          description: Number of operations in the transaction
+          example: 1
+        operations:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+                description: Operation type
+                example: invokeHostFunction
+              source:
+                type: string
+                nullable: true
+                description: Optional operation source account
+          description: Summary of operations in envelope
+        network:
+          type: string
+          description: Network validated against
+          example: testnet
+      required:
+        - valid
+        - hash
+        - fee
+        - source
+        - network
 
   responses:
     BadRequest:
@@ -1049,6 +1393,34 @@ components:
 
     Unauthorized:
       description: Unauthorized - invalid or missing authentication
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: Conflict with existing resource or state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    PayloadTooLarge:
+      description: Request payload exceeds maximum permitted size
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    TooManyRequests:
+      description: Rate limit exceeded
       content:
         application/json:
           schema:
