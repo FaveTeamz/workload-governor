@@ -372,3 +372,51 @@ exceeds 500 ms for five minutes. Check the status and route labels in
   reads can fall back to the primary.
 - **Readiness.** `GET /api/ready` checks only that the primary is writable (200 or
   503). Use it for Kubernetes readiness probes.
+
+## Dashboard panel to metric source map
+
+The CloudWatch dashboard definition is [`infra/monitoring/dashboard.json`](../infra/monitoring/dashboard.json).
+Its 12 metric widgets use these CloudWatch metrics and dimensions. A zero is a
+reported measurement (or a configured metric-filter default); an absent series
+means CloudWatch has no datapoint for that dimension and period. Do not read
+absence as zero until the source and period are confirmed.
+
+| Dashboard panel | Metric namespace/name and labels/dimensions | Producing component and expected source |
+| --- | --- | --- |
+| ECS CPU Utilisation (%) | `AWS/ECS:CPUUtilization`; `ClusterName`, `ServiceName` | ECS service metrics; CloudWatch ECS service namespace. |
+| ECS Memory Utilisation (%) | `AWS/ECS:MemoryUtilization`; `ClusterName`, `ServiceName` | ECS service metrics; CloudWatch ECS service namespace. |
+| ECS Running Task Count | `ECS/ContainerInsights:RunningTaskCount`; `ClusterName`, `ServiceName` | CloudWatch Container Insights; requires Container Insights on the cluster. |
+| ALB Request Count | `AWS/ApplicationELB:RequestCount`; `LoadBalancer` | Application Load Balancer publishes this metric; dashboard placeholder suffix must be replaced with the deployed ALB suffix. |
+| ALB 5xx Error Count | `AWS/ApplicationELB:HTTPCode_ELB_5XX_Count` and `HTTPCode_Target_5XX_Count`; `LoadBalancer` | ALB publishes load-balancer and target errors separately; the dashboard intentionally plots both. |
+| RDS Connection Count | `AWS/RDS:DatabaseConnections`; `DBInstanceIdentifier` | RDS instance metrics; dimension must match the deployed database instance. |
+| RDS Read Latency (ms) | `AWS/RDS:ReadLatency`; `DBInstanceIdentifier` | RDS instance metrics; values are seconds in CloudWatch and need a ×1000 display conversion if the panel is labeled milliseconds. |
+| RDS Write Latency (ms) | `AWS/RDS:WriteLatency`; `DBInstanceIdentifier` | RDS instance metrics; values are seconds in CloudWatch and need a ×1000 display conversion if the panel is labeled milliseconds. |
+| Contract Submissions (Application Metrics) | `WorkloadGovernor:ContractSubmissions`; `Network=testnet|mainnet` | Expected custom publisher in the backend transaction path. No matching `PutMetricData` publisher is present in this repository; confirm the emitting service and exact namespace before interpreting a missing series. |
+| Contract Errors (Application Metrics) | `WorkloadGovernor:ContractErrors`; `ErrorCode=GlobalCapReached|OrgCapReached|UnauthorizedAdmin` | Expected custom publisher in backend contract error handling. No matching publisher is present in this repository; confirm instrumentation before treating no datapoint as zero errors. |
+| WAF Blocked Requests | `AWS/WAFV2:BlockedRequests`; `WebACL`, `Region`, `Rule` | AWS WAF; the Web ACL, region, and rule dimensions must match the deployed ACL. |
+| HTTP 5xx Error Rate Spike (5-min window) | Dashboard queries `WorkloadGovernor/Application:Http5xxCount` | Terraform log metric filter `aws_cloudwatch_log_metric_filter.http_5xx` derives this from ECS structured access logs, with `default_value=0`, under `${service_name}/Application`. Ensure the dashboard namespace equals the configured `service_name/Application`; the checked-in literal `WorkloadGovernor/Application` only matches when `service_name=WorkloadGovernor`. |
+
+### Missing-data diagnostic sequence
+
+1. Open the widget definition and copy its exact namespace, metric name, and
+   every dimension from the table. Check the dashboard time range and period.
+2. Query CloudWatch for that exact dimension set and period. A datapoint with
+   value `0` is distinct from no datapoint; confirm the metric's publishing
+   cadence and whether the service was running in the interval.
+3. For AWS-managed metrics, verify the named ECS, Container Insights, ALB, RDS,
+   or WAF resource and its dimensions. For `Http5xxCount`, inspect the ECS log
+   group, metric filter pattern, and resolved Terraform `service_name`.
+4. For custom `ContractSubmissions` or `ContractErrors`, verify that a publisher
+   exists, emits the expected namespace/name/labels, and has permission to
+   publish. Until that is confirmed, no series is unknown data, not proof that
+   the count is zero.
+5. Compare the CloudWatch metric with source-level instrumentation and a
+   sanitized log or request sample. For example, `Http5xxCount` is derived by
+   the Terraform filter from structured ECS access-log records matching a
+   `status_code=5*` field; inspect the filter and logger format together before
+   attributing a zero to healthy traffic.
+
+A related Prometheus path is defined in [`src/metrics.ts`](../src/metrics.ts)
+and exposed by [`src/app.ts`](../src/app.ts) at `GET /metrics`; these metrics
+are not automatically the CloudWatch custom metrics shown above. Verify the
+scrape target and `METRICS_TOKEN` before comparing the two systems.
