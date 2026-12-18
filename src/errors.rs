@@ -53,4 +53,7 @@ pub enum ContractError {
     // #1007 — Application TTL configuration
     /// Application TTL values must be nonzero, within the platform cap, and threshold <= target.
     InvalidApplicationTtl         = 22,
+
+    /// The requested global cap already matches the effective configured cap.
+    RedundantCapProposal          = 23,
 }

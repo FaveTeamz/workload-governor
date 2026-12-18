@@ -21,6 +21,25 @@ The backend uses Redis token buckets shared by all instances. Limits are applied
 
 Contributor identity is read from the request body's `contributor`, `address`, `stellarAddress`, or `stellar_address` field, or the `X-Stellar-Address` header; if no address is supplied, the request IP is used. Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Exceeded limits return HTTP 429 with `Retry-After`. When Redis is unavailable, the service logs a warning and applies process-local limits until Redis recovers.
 
+## Admin webhook dead-letter queue
+
+These endpoints require `Authorization: Bearer <ADMIN_TOKEN>`.
+
+### `GET /api/admin/webhooks/dlq`
+
+Returns a page of failed webhook deliveries ordered by creation time and ID, newest first.
+
+| Query parameter | Type | Description |
+|---|---|---|
+| `limit` | integer | Page size from 1 to 100; defaults to 100. |
+| `cursor` | string | Opaque cursor returned by the previous page. |
+
+The response contains `entries`, `total` (number of entries in this page), and `nextCursor`. An empty final page has `entries: []` and `nextCursor: null`. Malformed cursors and invalid page sizes return HTTP 400. On the first page, an empty or unavailable database falls back to Redis and returns no continuation cursor.
+
+### `POST /api/admin/webhooks/dlq/:id/replay`
+
+Replays a dead-letter delivery. Accepted requests and their final success or failure are written to structured audit logs, correlated by delivery ID and authenticated actor context. Audit records omit webhook payloads, secrets, and bearer credentials. Unauthorized requests return HTTP 401 and are not dispatched.
+
 ---
 
 ## REST API — Streaming
@@ -586,6 +605,57 @@ stellar contract invoke \
   --contributor GBFZB4ALICEXK2QRSUVWXY3ZCDEJHI4JKLMNO5PQRST6UVWXYTEST \
   --org_id rust_foundation
 ```
+
+---
+
+### `get_org_assignment_limit`
+
+**Type:** Read-only · No authentication required
+
+**Description**
+
+Returns the active-assignment ceiling enforced by `assign_issue` for the specified organization. The current limit is constant across organizations and independent of the governance-adjustable global application cap.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `org_id` | `Symbol` | Organization whose assignment limit is queried. |
+
+**Return value**
+
+`u32` — currently `4`.
+
+**Errors**
+
+None — this function never panics.
+
+**Stellar CLI example**
+
+```bash
+stellar contract invoke \
+  --id <CONTRACT_ID> \
+  --network testnet \
+  -- get_org_assignment_limit \
+  --org_id rust_foundation
+```
+
+---
+
+### `propose_cap_change`
+
+**Type:** State-changing · Registered maintainer required
+
+**Description**
+
+Creates a governance proposal to change the global pending-application cap. A request matching the current effective cap is rejected before allocating a proposal ID or emitting a proposal event.
+
+**Errors**
+
+| Code | Variant | Condition |
+|---|---|---|
+| 4 | [`UnauthorizedMaintainer`](error-reference.md#error-4--unauthorizedmaintainer) | Caller is not a maintainer for `org_id` |
+| 23 | [`RedundantCapProposal`](error-reference.md#redundantcapproposal-23) | Requested cap already matches the effective cap |
 
 ---
 

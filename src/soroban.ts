@@ -69,7 +69,8 @@ export type SorobanErrorCode =
   | 'NoAssignment'
   | 'NoApplication'
   | 'AmountTooLow'
-  | 'UnclosedPeriod';
+  | 'UnclosedPeriod'
+  | 'RedundantCapProposal';
 
 export interface SorobanContractError {
   code: SorobanErrorCode | 'Unknown';
@@ -89,6 +90,7 @@ const CONTRACT_ERROR_CODES: Record<number, SorobanErrorCode> = {
   8: 'NoApplication',
   9: 'AmountTooLow',
   10: 'UnclosedPeriod',
+  23: 'RedundantCapProposal',
 };
 
 const NETWORK = process.env.STELLAR_NETWORK_PASSPHRASE ?? Networks.TESTNET;

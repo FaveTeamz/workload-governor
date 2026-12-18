@@ -9,7 +9,11 @@ For guidelines on writing changelog entries see [docs/changelog-guide.md](docs/c
 
 ## [Unreleased]
 
+### Added
+- Expose the enforced per-organization assignment limit and paginate webhook dead-letter entries with replay audit records. (#1476, #1501, #1503)
+
 ### Fixed
+- Reject governance proposals that do not change the effective global cap. (#1475)
 - Stabilize Button snapshots and restrict Chromatic to Storybook inputs. (#1275)
 - Restore Storybook autodocs and provide shared story context. (#1268)
 - Validate contract event topics and data against the XDR ABI before indexing, and preserve rejected events in `indexer_quarantine` for inspection. (#1030)

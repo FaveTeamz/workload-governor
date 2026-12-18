@@ -38,6 +38,11 @@ pub const GLOBAL_APP_LIMIT: u32 = 15;
 /// Maximum number of active assignments a contributor may hold per org.
 pub const ORG_ASSIGNMENT_LIMIT: u32 = 4;
 
+/// Returns the effective active-assignment limit used by enforcement.
+pub(crate) fn get_org_assignment_limit() -> u32 {
+    ORG_ASSIGNMENT_LIMIT
+}
+
 /// TTL threshold/extend-to for the contract instance (persistent) entry.
 /// ~30 days at 5 s/ledger — keeps the contract alive between operator bumps.
 pub const INSTANCE_TTL_LEDGERS: u32 = 518_400;
