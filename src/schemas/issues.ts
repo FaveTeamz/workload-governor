@@ -55,3 +55,10 @@ export const bulkRegisterIssuesSchema = z.object({
 
 export type BulkRegisterIssuesInput = z.infer<typeof bulkRegisterIssuesSchema>;
 
+export const bulkIssueLookupSchema = z.object({
+  issue_ids: z.array(z.number().int().positive('issue_id must be a positive integer'))
+    .min(1, 'At least one issue_id is required')
+    .max(100, 'Batch size cannot exceed 100 issue IDs'),
+});
+export type BulkIssueLookupInput = z.infer<typeof bulkIssueLookupSchema>;
+

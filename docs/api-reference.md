@@ -1119,6 +1119,37 @@ GET /api/issues?org_id=rust_foundation&status=open
 ]
 ```
 
+#### `POST /api/issues/:org_id/bulk-lookup`
+
+Resolve up to 100 issue IDs within one organisation using one bounded lookup.
+The request must contain between 1 and 100 positive integer IDs. Duplicate IDs
+are retained in the response in their original positions; unknown IDs are
+returned explicitly with `issue: null`. A list larger than 100 is rejected with
+`400` before any database query is made.
+
+**Auth:** None
+
+**Example request**
+```json
+POST /api/issues/stellar-org/bulk-lookup
+{ "issue_ids": [12, 19, 12, 999999] }
+```
+
+**Response `200`**
+```json
+{
+  "org_id": "stellar-org",
+  "results": [
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 19, "issue": { "id": 19, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 999999, "issue": null }
+  ]
+}
+```
+
+**Errors:** `400` for invalid or oversized ID lists; `500` for lookup failures.
+
 ---
 
 ### Contributors

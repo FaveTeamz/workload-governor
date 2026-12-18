@@ -156,6 +156,35 @@ fn unit_batch_withdraw_missing_application_is_atomic() {
 }
 
 #[test]
+fn unit_batch_withdraw_duplicate_target_is_atomic_and_emits_nothing() {
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("dupes");
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &11u32);
+    t.client.apply_for_issue(&contributor, &org, &12u32);
+    let events_before = t.env.events().all().len();
+
+    let mut applications = Vec::new(&t.env);
+    applications.push_back((org.clone(), 11u32));
+    applications.push_back((org.clone(), 12u32));
+    applications.push_back((org.clone(), 11u32));
+    assert_eq!(
+        t.client
+            .try_batch_withdraw_applications(&contributor, &applications),
+        Err(Ok(ContractError::DuplicateApplication))
+    );
+
+    assert!(t.client.has_applied(&contributor, &org, &11u32));
+    assert!(t.client.has_applied(&contributor, &org, &12u32));
+    assert_eq!(t.client.get_global_application_count(&contributor), 2);
+    assert_eq!(t.env.events().all().len(), events_before);
+}
+
+#[test]
 fn unit_register_maintainer_idempotent() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
@@ -840,6 +869,30 @@ fn unit_propose_cap_change_creates_proposal() {
 
     let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
     assert_eq!(proposal_id, 1u32);
+}
+
+#[test]
+fn unit_governance_parameters_match_proposals_without_emitting_events() {
+    use crate::storage::{PROPOSAL_QUORUM_ORGS, PROPOSAL_TTL_LEDGERS};
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+
+    let parameters = t.client.get_governance_parameters();
+    assert_eq!(parameters, (PROPOSAL_TTL_LEDGERS, PROPOSAL_QUORUM_ORGS));
+    let events_before = t.env.events().all().len();
+    assert_eq!(t.client.get_governance_parameters(), parameters);
+    assert_eq!(t.env.events().all().len(), events_before);
+
+    let created_at = t.env.ledger().sequence();
+    let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
+    let proposal = crate::storage::get_proposal(&t.env, proposal_id).unwrap();
+    assert_eq!(proposal.expires_at, created_at + parameters.0);
 }
 
 #[test]
