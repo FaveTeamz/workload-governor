@@ -1,14 +1,7 @@
 //! ContractError — typed numeric error codes for WorkloadGovernor.
-//!
-//! Every variant maps to a stable `u32` discriminant that is encoded on-chain.
-//! Clients can match against these codes to provide user-friendly error messages.
 
 use soroban_sdk::contracterror;
 
-/// All error conditions that the WorkloadGovernor contract can raise.
-///
-/// Variants are `#[repr(u32)]` so the discriminant value is part of the public API
-/// and **must not change** after mainnet deployment.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]

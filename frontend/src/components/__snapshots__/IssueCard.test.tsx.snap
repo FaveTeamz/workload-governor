@@ -1,0 +1,42 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`IssueCard > matches the accessible open issue snapshot 1`] = `
+<article
+  aria-label="Issue: Fix memory leak in contract executor"
+  class="issue-card issue-card-slot issue-card--open"
+>
+  <div
+    class="issue-card__meta"
+  >
+    <span
+      aria-label="Organisation: stellar-org"
+      class="issue-card__org"
+    >
+      stellar-org
+    </span>
+    <span
+      aria-label="Status: Open"
+      aria-live="polite"
+      class="issue-card__chip issue-card__chip--open"
+    >
+      Open
+    </span>
+  </div>
+  <h3
+    class="issue-card__title"
+  >
+    Fix memory leak in contract executor
+  </h3>
+  <div
+    class="issue-card__actions"
+  >
+    <button
+      aria-busy="false"
+      aria-label="Apply for issue: Fix memory leak in contract executor"
+      class="btn btn-primary btn-sm"
+    >
+      Apply
+    </button>
+  </div>
+</article>
+`;

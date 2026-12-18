@@ -44,73 +44,23 @@ apply_for_issue(alice, "org-a", 99)
 
 ---
 
-### Code 7 — `OrgAssignmentLimitReached`
+## Details
 
-Bob has 4 active assignments in `"org-x"`. A maintainer tries to assign him a fifth:
+### `ApplicationNotFound` (9)
 
-```
-assign_issue(maintainer, bob, "org-x", 55)
-→ ContractError::OrgAssignmentLimitReached (7)
-```
+Raised when the contract expects a pending application entry
+`("app", contributor, org_id, issue_id)` and none exists.
 
-**Resolution:** The maintainer calls `complete_assignment` or `revoke_assignment` for one of Bob's existing `"org-x"` assignments.
+| Function | Common causes |
+|---|---|
+| `withdraw_application` | The maintainer already assigned the issue (assignment consumes the application); the application was already withdrawn; the application's TTL expired; wrong `org_id` or `issue_id` |
+| `assign_issue` | The contributor never applied, withdrew, or the application expired |
+| `extend_application_ttl` | The application no longer exists (withdrawn, assigned, or expired) |
 
----
-
-### Code 8 — `DuplicateApplication`
-
-Carol applies for issue 12 in `"org-c"`. She accidentally calls `apply_for_issue` again:
-
-```
-apply_for_issue(carol, "org-c", 12)  -- first call succeeds
-apply_for_issue(carol, "org-c", 12)  -- second call fails
-→ ContractError::DuplicateApplication (8)
-```
-
-**Resolution:** No action needed if the intent was to apply once. To restart the application, withdraw it first.
-
----
-
-### Code 9 — `ApplicationNotFound`
-
-Dave's application for issue 7 expired when the Wave TTL elapsed. A maintainer tries to assign it:
-
-```
-assign_issue(maintainer, dave, "org-d", 7)
-→ ContractError::ApplicationNotFound (9)
-```
-
-**Resolution:** Dave must call `apply_for_issue` again. If within an active Wave, he can also call `extend_application_ttl` proactively to prevent expiry.
-
----
-
-### Code 10 — `AssignmentNotFound`
-
-A maintainer tries to complete an assignment that was already revoked:
-
-```
-complete_assignment(maintainer, eve, "org-e", 3)
-→ ContractError::AssignmentNotFound (10)
-```
-
-**Resolution:** Verify current state with `is_assigned(eve, "org-e", 3)`. If it returns `false`, the assignment is gone — no further action required.
-
----
-
-### Code 11 — `AlreadyAssigned`
-
-Issue 20 is already assigned to Frank. A maintainer tries to assign it again (possibly to someone else):
-
-```
-assign_issue(maintainer, frank, "org-f", 20)
-→ ContractError::AlreadyAssigned (11)
-```
-
-**Resolution:** Call `complete_assignment` or `revoke_assignment` for the existing assignment first.
-
----
-
-## Errors by Contract Function
+**What to do:** check with `has_applied(contributor, org_id, issue_id)`. If it
+returns `false` and you still want the issue, call `apply_for_issue` again.
+If the issue was assigned to you, it is now an active assignment; check with
+`is_assigned`.
 
 | Function | Possible error codes |
 |---|---|
