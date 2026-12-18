@@ -3,6 +3,11 @@ name: DB Migration
 # Reusable workflow — called from staging-deploy.yml before the ECS service update.
 # Can also be triggered manually for emergency migration runs.
 on:
+  pull_request:
+    paths:
+      - 'migrations/**'
+      - '.github/workflows/db-migration.yml'
+      - 'scripts/validate-migration-order.js'
   workflow_call:
     inputs:
       environment:
@@ -39,7 +44,23 @@ permissions:
   contents: read
 
 jobs:
+  validate-order:
+    name: Validate migration ordering
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare added migration names with the pull request base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/validate-migration-order.js "$BASE_SHA"
+
   migrate:
+    if: github.event_name != 'pull_request'
     name: Run DB migrations (${{ inputs.environment }})
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}

@@ -415,3 +415,12 @@ the same view. The console URL format is:
 ```
 https://<region>.console.aws.amazon.com/cloudwatch/home#dashboards:name=workload-governor-operational
 ```
+
+### Per-target deployment serialization
+
+The contract deployment workflow serializes runs by network and target contract
+identity. Set the repository variables `TESTNET_CONTRACT_ID` and
+`MAINNET_CONTRACT_ID` to the same public contract IDs stored in the matching
+deployment secrets. Runs for one target wait for its current deploy to finish;
+different network/contract targets can proceed independently. In-flight
+contract deployments are never cancelled by a newer run.

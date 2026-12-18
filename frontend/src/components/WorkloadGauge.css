@@ -7,6 +7,8 @@
   background-color: var(--color-surface, #1c1f2b);
   border: 1px solid var(--color-border, #2e3347);
   min-width: 140px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .workload-gauge__label {
@@ -23,6 +25,13 @@
   font-weight: var(--font-semibold, 600);
   color: var(--color-gauge-text, #e2e8f0);
   line-height: 1;
+}
+
+.workload-gauge__status {
+  color: var(--color-gauge-text, #e2e8f0);
+  font-size: var(--text-sm, 0.8125rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 /* Progress track */
@@ -58,4 +67,25 @@
 /* Full state — warning/error indicator */
 .workload-gauge--full .workload-gauge__fill {
   background-color: var(--color-error-500, #ef4444);
+}
+
+.workload-gauge--over-limit .workload-gauge__fill {
+  background-color: var(--color-error-500, #ef4444);
+}
+
+.workload-gauge--unavailable .workload-gauge__track {
+  background: repeating-linear-gradient(135deg, var(--color-border, #2e3347) 0 6px, transparent 6px 12px);
+}
+
+.workload-gauge--full .workload-gauge__status,
+.workload-gauge--over-limit .workload-gauge__status {
+  color: var(--color-error-600, #dc2626);
+  font-weight: var(--font-semibold, 600);
+}
+
+@media (max-width: 360px) {
+  .workload-gauge {
+    width: 100%;
+    min-width: 0;
+  }
 }
