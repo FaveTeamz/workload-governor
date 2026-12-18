@@ -919,6 +919,30 @@ fn unit_propose_cap_change_creates_proposal() {
 }
 
 #[test]
+fn unit_governance_parameters_match_proposals_without_emitting_events() {
+    use crate::storage::{PROPOSAL_QUORUM_ORGS, PROPOSAL_TTL_LEDGERS};
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+
+    let parameters = t.client.get_governance_parameters();
+    assert_eq!(parameters, (PROPOSAL_TTL_LEDGERS, PROPOSAL_QUORUM_ORGS));
+    let events_before = t.env.events().all().len();
+    assert_eq!(t.client.get_governance_parameters(), parameters);
+    assert_eq!(t.env.events().all().len(), events_before);
+
+    let created_at = t.env.ledger().sequence();
+    let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
+    let proposal = crate::storage::get_proposal(&t.env, proposal_id).unwrap();
+    assert_eq!(proposal.expires_at, created_at + parameters.0);
+}
+
+#[test]
 #[should_panic]
 fn unit_propose_cap_change_requires_maintainer() {
     // Non-maintainer cannot create proposals
