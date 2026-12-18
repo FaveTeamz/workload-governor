@@ -31,5 +31,14 @@
       "cpu_insns": 1600000,
       "description": "Four read-only queries combined (get_global_application_count, get_org_assignment_count, has_applied, is_assigned): storage reads only, no writes"
     }
+  },
+  "metadata": {
+    "captured_at": "2026-12-18",
+    "runner": "GitHub Actions ubuntu-latest",
+    "execution_mode": "native testutils (non-WASM)",
+    "sdk": "soroban-sdk 22.0.0",
+    "unit": "CPU instructions",
+    "regression_threshold_percent": 10,
+    "source": "cargo test --features testutils bench_ -- --nocapture"
   }
 }
