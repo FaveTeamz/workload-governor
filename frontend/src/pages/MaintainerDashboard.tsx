@@ -258,6 +258,7 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
+  const [compactRows, setCompactRows] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -446,8 +447,13 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
             <EmptyState variant="no-applications" compact />
           ) : (
             <>
-              <div className="table-wrap" role="region" aria-label="Work items" tabIndex={0}>
-                <table className="table">
+              <div className="md-table-density" role="group" aria-label="Review table density">
+                <span>Row spacing</span>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={!compactRows} onClick={() => setCompactRows(false)}>Comfortable</button>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={compactRows} onClick={() => setCompactRows(true)}>Compact</button>
+              </div>
+              <div className={`table-wrap${compactRows ? " table-wrap--compact" : ""}`} role="region" aria-label="Work items" tabIndex={0}>
+                <table className={`table${compactRows ? " table--compact" : ""}`}>
                   <caption className="table__caption">
                     {items.length} item{items.length !== 1 ? "s" : ""} for {orgId}
                   </caption>

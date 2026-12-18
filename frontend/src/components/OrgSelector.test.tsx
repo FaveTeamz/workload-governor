@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { OrgSelector, Org } from "./OrgSelector";
@@ -132,5 +132,21 @@ describe("OrgSelector (Issue #853 / FE-018)", () => {
     const updatedOptions = screen.getAllByRole("option");
     expect(updatedOptions[1]).toHaveAttribute("aria-selected", "true");
     expect(updatedOptions[0]).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("distinguishes a successful search with no matches from a loading failure", () => {
+    renderOrgSelector();
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "missing-org" } });
+    expect(screen.getByText(/no organisations match/i)).toBeInTheDocument();
+  });
+
+  it("reports a failed organization fetch with a retry action", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+    render(<MemoryRouter><OrgSelector /></MemoryRouter>);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    fireEvent.focus(screen.getByRole("combobox"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not load organisations/i);
+    expect(screen.getByRole("button", { name: /retry loading organisations/i })).toBeInTheDocument();
   });
 });
