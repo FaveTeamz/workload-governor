@@ -33,12 +33,18 @@ export default function TxConfirmModal({ modal }: Props) {
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const isOpen    = state.status !== 'idle';
-  const isLoading = state.status === 'loading';
+  const isWalletApproval = state.status === 'wallet-approval' || state.status === 'loading';
+  const isSubmitting = state.status === 'submitting';
+  const isConfirmed = state.status === 'confirmed';
+  const isLoading = isWalletApproval || isSubmitting;
   const isError   = state.status === 'error';
 
   const details =
     state.status === 'confirming' ||
-    state.status === 'loading'    ||
+    state.status === 'wallet-approval' ||
+    state.status === 'loading' ||
+    state.status === 'submitting' ||
+    state.status === 'confirmed' ||
     state.status === 'error'
       ? state.details
       : null;
@@ -46,6 +52,20 @@ export default function TxConfirmModal({ modal }: Props) {
   const destructive  = details?.destructive ?? false;
   const confirmLabel = details?.confirmLabel ?? 'Confirm & Sign';
   const errorMsg     = state.status === 'error' ? state.message : '';
+  const stageTitle = isWalletApproval
+    ? 'Approve in Freighter'
+    : isSubmitting
+      ? 'Submitting transaction'
+      : isConfirmed
+        ? 'Ledger confirmed'
+        : details?.action ?? 'Confirm Transaction';
+  const stageCopy = isWalletApproval
+    ? 'Review the request in Freighter and approve it there. This dialog will not ask for another signature.'
+    : isSubmitting
+      ? 'Your wallet approved this transaction. It is being submitted and checked against the ledger.'
+      : isConfirmed
+        ? 'The ledger confirmed your transaction.'
+        : 'Review the details, then continue to Freighter to approve the transaction.';
 
   // ── Focus management ────────────────────────────────────────
   useEffect(() => {
@@ -134,6 +154,7 @@ export default function TxConfirmModal({ modal }: Props) {
         aria-modal="true"
         aria-labelledby="txmodal-title"
         aria-describedby="txmodal-subtitle"
+        aria-busy={isLoading}
         onKeyDown={trapFocus}
         data-testid="txmodal-dialog"
         className={`txmodal${destructive ? ' txmodal--destructive' : ''}`}
@@ -161,16 +182,24 @@ export default function TxConfirmModal({ modal }: Props) {
               id="txmodal-title"
               style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600 }}
             >
-              {details?.action ?? 'Confirm Transaction'}
+              {stageTitle}
             </h2>
             <p
               id="txmodal-subtitle"
+              role="status"
+              aria-live="polite"
               style={{ margin: 0, fontSize: '0.875rem', color: '#666' }}
             >
-              Review carefully before signing with Freighter
+              {stageCopy}
             </p>
           </div>
         </div>
+
+        {isLoading && (
+          <p role="status" aria-live="polite" style={{ margin: '0 0 1rem', fontSize: '0.875rem' }}>
+            {isWalletApproval ? 'Waiting for wallet approval…' : 'Submitting and waiting for ledger confirmation…'}
+          </p>
+        )}
 
         {/* ── Info grid ───────────────────────────────────────── */}
         {details && (
@@ -292,9 +321,25 @@ export default function TxConfirmModal({ modal }: Props) {
           </div>
         )}
 
+        {isConfirmed && state.status === 'confirmed' && (
+          <div style={{ marginBottom: '1rem' }}>
+            <p style={{ margin: '0 0 0.35rem' }}>Transaction reference</p>
+            <code
+              data-testid="txmodal-transaction-reference"
+              style={{ display: 'block', overflowWrap: 'anywhere', fontSize: '0.8rem' }}
+            >
+              {state.transactionRef}
+            </code>
+          </div>
+        )}
+
         {/* ── Footer ───────────────────────────────────────────── */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-          {isError ? (
+          {isConfirmed ? (
+            <button type="button" data-testid="txmodal-done" onClick={close}>
+              Done
+            </button>
+          ) : isError ? (
             <>
               <button
                 type="button"
@@ -377,7 +422,11 @@ export default function TxConfirmModal({ modal }: Props) {
                     }}
                   />
                 )}
-                {isLoading ? 'Signing…' : confirmLabel}
+                {isWalletApproval
+                  ? 'Waiting for Freighter…'
+                  : isSubmitting
+                    ? 'Submitting…'
+                    : `${confirmLabel} in Freighter`}
               </button>
             </>
           )}

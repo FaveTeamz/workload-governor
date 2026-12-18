@@ -18,6 +18,8 @@ function makeModal(overrides: Partial<UseTxModal> = {}): UseTxModal {
     state: { status: 'idle' },
     confirm: vi.fn(),
     setLoading: vi.fn(),
+    setSubmitting: vi.fn(),
+    setConfirmed: vi.fn(),
     setError: vi.fn(),
     close: vi.fn(),
     _resolve: vi.fn(),

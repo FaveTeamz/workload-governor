@@ -364,6 +364,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     if (signError) throw new Error(`Signing failed: ${signError}`);
     if (!signedTxXdr) throw new Error('Freighter did not return a signed transaction.');
 
+    txModal.setSubmitting();
     const submitResponse = await fetch(`${apiBase}/transactions/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -374,7 +375,12 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
       throw new Error(body.reason ?? body.error ?? `Transaction submission failed: ${submitResponse.status}`);
     }
 
-    const result = await submitResponse.json() as { hash: string };
+    const result = await submitResponse.json() as { hash: string; status?: string };
+    if (!result.hash) throw new Error('Transaction confirmation did not include a reference.');
+    if (result.status && result.status !== 'success') {
+      throw new Error(`Transaction was not confirmed (status: ${result.status}).`);
+    }
+    txModal.setConfirmed(result.hash);
     return result.hash;
   }
 
@@ -383,8 +389,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
+    let confirmed = false;
     try {
       const hash = await executeReviewedTransaction('apply', issueId);
+      confirmed = true;
       setIssueStatus(issueId, 'applied');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -394,7 +402,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Apply failed', 'error');
       }
     } finally {
-      txModal.close();
+      if (!confirmed) txModal.close();
       setBusyIssue(null);
     }
   }
@@ -404,8 +412,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
+    let confirmed = false;
     try {
       const hash = await executeReviewedTransaction('withdraw', issueId);
+      confirmed = true;
       setIssueStatus(issueId, 'open');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -415,7 +425,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Withdraw failed', 'error');
       }
     } finally {
-      txModal.close();
+      if (!confirmed) txModal.close();
       setBusyIssue(null);
     }
   }

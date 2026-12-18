@@ -48,26 +48,32 @@ export function WithdrawConfirmModal({
   // The Modal component always requires children; render an empty fragment when closed
   const body = open ? (
     <div className="withdraw-modal__body" data-testid="withdraw-modal-body">
-      <p className="withdraw-modal__text">
-        You are about to withdraw your application for:
+      <p id="withdraw-modal-description" className="withdraw-modal__text">
+        This withdraws your application immediately. The maintainers will see it as withdrawn,
+        and you will need to apply again if you change your mind.
       </p>
-      <p className="withdraw-modal__issue-title">
-        <strong data-testid="withdraw-modal-title">{target!.issueTitle}</strong>
-      </p>
-      <p className="withdraw-modal__org">
-        Org: <span data-testid="withdraw-modal-org">{target!.orgId}</span>
-      </p>
-      <p className="withdraw-modal__note">
-        This action will free up one slot in your global application count.
-        It cannot be undone — you will need to re-apply if you change your mind.
-      </p>
+      <dl className="withdraw-modal__context">
+        <div>
+          <dt>Issue</dt>
+          <dd data-testid="withdraw-modal-title">
+            <span className="withdraw-modal__issue-number">#{target!.issueId}</span>
+            <strong>{target!.issueTitle}</strong>
+          </dd>
+        </div>
+        <div>
+          <dt>Organisation</dt>
+          <dd data-testid="withdraw-modal-org">{target!.orgId}</dd>
+        </div>
+      </dl>
     </div>
   ) : <></>;
 
   return (
     <Modal
       open={open}
-      title="Withdraw application?"
+      title="Withdraw this application?"
+      descriptionId={open ? "withdraw-modal-description" : undefined}
+      className="modal--withdraw"
       onClose={onCancel}
       footer={
         <div className="withdraw-modal__footer">
