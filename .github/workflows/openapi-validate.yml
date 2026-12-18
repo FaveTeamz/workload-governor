@@ -10,6 +10,8 @@ on:
       - 'scripts/check-api-docs-sync.js'
       - 'dredd-hooks.js'
       - 'tests/contract/**'
+      - '.github/workflows/openapi-validate.yml'
+      - 'scripts/check-openapi-compatibility.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -41,6 +43,20 @@ jobs:
 
       - name: Check openapi.yaml and docs/api-reference.md are in sync
         run: npm run docs:check-api-sync
+
+  compatibility:
+    name: OpenAPI compatibility against pull request base
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare base and proposed OpenAPI contracts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/check-openapi-compatibility.sh
 
   # ── Job 1: express-openapi-validator response-shape contract tests ──────────
   contract-tests:

@@ -186,6 +186,25 @@ describe("WorkloadGauge accessibility", () => {
     );
     await noViolations(container);
   });
+
+  it("reports available capacity when usage is zero", () => {
+    const { getByRole } = render(<WorkloadGauge current={0} max={4} label="Assignments" />);
+    expect(getByRole("status").textContent).toBe("4 available.");
+  });
+
+  it("does not make a numeric claim when workload data is unavailable", () => {
+    const { container, getByRole, queryByRole } = render(
+      <WorkloadGauge current={null} max={4} label="Assignments" />
+    );
+    expect(getByRole("status").textContent).toBe("Workload data unavailable.");
+    expect(queryByRole("progressbar")).toBeNull();
+    expect(container.textContent).not.toContain("0/4");
+  });
+
+  it("states the amount over the limit", () => {
+    const { getByRole } = render(<WorkloadGauge current={6} max={4} label="Assignments" />);
+    expect(getByRole("status").textContent).toBe("2 over limit.");
+  });
 });
 
 // ─── EventHistoryTable ────────────────────────────────────────────────────────
