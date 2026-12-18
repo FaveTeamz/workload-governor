@@ -77,6 +77,7 @@ import {
   MAX_ATTEMPTS,
   DLQ_KEY,
   computeBackoffDelay,
+  parseRetryAfter,
 } from '../../src/services/webhook-dispatcher';
 
 const app = createApp();
@@ -93,6 +94,19 @@ beforeEach(() => {
 // ===========================================================================
 // computeBackoffDelay — unit tests for the jitter formula
 // ===========================================================================
+
+describe('parseRetryAfter', () => {
+  it('parses delta seconds and clamps excessive delays', () => {
+    expect(parseRetryAfter('2', 0)).toBe(2_000);
+    expect(parseRetryAfter('120', 0)).toBe(60_000);
+  });
+
+  it('parses HTTP dates, treats past dates as immediate, and rejects malformed values', () => {
+    expect(parseRetryAfter(new Date(5_000).toUTCString(), 0)).toBe(5_000);
+    expect(parseRetryAfter(new Date(-5_000).toUTCString(), 0)).toBe(0);
+    expect(parseRetryAfter('soon', 0)).toBeNull();
+  });
+});
 
 describe('computeBackoffDelay', () => {
   it('returns a value between 0 and min(MAX_DELAY, BASE_DELAY * 2^attempt)', () => {
