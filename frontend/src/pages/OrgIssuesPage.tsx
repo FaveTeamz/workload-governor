@@ -11,6 +11,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useWallet } from '../hooks/useWallet';
+import { useMaintainerStatus } from '../hooks/useMaintainerAuth';
 import {
   useInfiniteOrgIssues,
   type OrgIssue,
@@ -18,7 +19,7 @@ import {
 import type { Difficulty } from '../hooks/useOrgIssues';
 import type { IssueStatus } from '../hooks/useOrgIssues';
 import { useToast } from '../components/Toast';
-import { IssueCardSkeleton } from '../components/SkeletonScreens';
+import { IssueCardSkeleton } from '../components/IssueCardSkeleton';
 import { useTxModal } from '../hooks/useTxModal';
 
 /**
@@ -78,6 +79,7 @@ interface IssueRowProps {
   onWithdraw: (issueId: string) => void;
   busy: boolean;
   txHash: string | null;
+  revealWithSkeleton: boolean;
 }
 
 function IssueRow({
@@ -88,14 +90,16 @@ function IssueRow({
   onWithdraw,
   busy,
   txHash,
+  revealWithSkeleton,
 }: IssueRowProps) {
+  const [showSkeleton, setShowSkeleton] = useState(revealWithSkeleton);
   const showApply = issue.status === 'open';
   const showWithdraw = issue.status === 'applied';
   const isDisabled = !canApply || busy;
   const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
 
   return (
-    <div className="org-issue-row">
+    <div className="org-issue-row issue-card-slot">
       <div className="org-issue-row__info">
         <h3 className="org-issue-row__title">{issue.title}</h3>
         <div className="org-issue-row__meta">
@@ -165,12 +169,20 @@ function IssueRow({
           )}
         </div>
       </div>
+      {showSkeleton && (
+        <IssueCardSkeleton
+          className="org-issue-row org-issue-row__loading-overlay"
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setShowSkeleton(false);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function SkeletonRow() {
-  return <div className="org-issue-row org-issue-row--skeleton" aria-busy="true" />;
+  return <IssueCardSkeleton className="org-issue-row" />;
 }
 
 // ── OrgIssuesPage ─────────────────────────────────────────────────────────────
@@ -185,6 +197,8 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { add: addToast } = useToast();
   const txModal = useTxModal();
+  // Contract-backed maintainer check (#1261): contributors see a read-only notice.
+  const maintainer = useMaintainerStatus(org_id ?? '', apiBase);
 
   const {
     issues,
@@ -199,6 +213,17 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
   } = useInfiniteOrgIssues(apiBase, org_id ?? '', wallet.publicKey ?? null);
 
   const [busyIssue, setBusyIssue] = useState<string | null>(null);
+  const transaction = useRef<AbortController | null>(null);
+  const { _reject: cancelReview } = txModal;
+
+  useEffect(() => {
+    if (!wallet.publicKey && transaction.current) {
+      transaction.current.abort();
+      cancelReview();
+      setBusyIssue(null);
+    }
+  }, [wallet.publicKey, cancelReview]);
+
   const [txHash, setTxHash] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [searchInput, setSearchInput] = useState(searchParams.get('search') ?? '');
@@ -310,15 +335,17 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  async function executeReviewedTransaction(action: 'apply' | 'withdraw', issueId: string): Promise<string> {
+  async function executeReviewedTransaction(action: 'apply' | 'withdraw', issueId: string, signal: AbortSignal): Promise<string> {
     if (!wallet.publicKey || !org_id) throw new Error('Connect your wallet before submitting a transaction.');
 
     const horizonBase = import.meta.env.VITE_HORIZON_URL ?? 'https://horizon-testnet.stellar.org';
-    const accountResponse = await fetch(`${horizonBase}/accounts/${encodeURIComponent(wallet.publicKey)}`);
+    const accountResponse = await fetch(`${horizonBase}/accounts/${encodeURIComponent(wallet.publicKey)}`, { signal });
     if (!accountResponse.ok) throw new Error(`Failed to fetch account sequence: ${accountResponse.status}`);
     const account = await accountResponse.json() as { sequence: string };
 
+    signal.throwIfAborted();
     const buildResponse = await fetch(`${apiBase}/transactions/${action}`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -337,6 +364,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     const issue = issues.find((item) => item.issue_id === issueId);
     const operation = action === 'apply' ? 'apply_for_issue' : 'withdraw_application';
     const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
+    signal.throwIfAborted();
     await txModal.confirm({
       action: `${action === 'apply' ? 'Apply for' : 'Withdraw from'} ${issue?.title ?? `issue ${issueId}`}`,
       operation,
@@ -353,6 +381,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
       confirmLabel: action === 'apply' ? 'Confirm application' : 'Confirm withdrawal',
     });
 
+    signal.throwIfAborted();
     txModal.setLoading();
     const freighter = getFreighter();
     if (!freighter) throw new Error('Freighter extension not found.');
@@ -364,8 +393,9 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     if (signError) throw new Error(`Signing failed: ${signError}`);
     if (!signedTxXdr) throw new Error('Freighter did not return a signed transaction.');
 
-    txModal.setSubmitting();
+    signal.throwIfAborted();
     const submitResponse = await fetch(`${apiBase}/transactions/submit`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ signed_xdr: signedTxXdr }),
@@ -389,10 +419,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
-    let confirmed = false;
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
-      const hash = await executeReviewedTransaction('apply', issueId);
-      confirmed = true;
+      const hash = await executeReviewedTransaction('apply', issueId, controller.signal);
       setIssueStatus(issueId, 'applied');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -402,8 +432,11 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Apply failed', 'error');
       }
     } finally {
-      if (!confirmed) txModal.close();
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
 
@@ -412,10 +445,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
-    let confirmed = false;
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
-      const hash = await executeReviewedTransaction('withdraw', issueId);
-      confirmed = true;
+      const hash = await executeReviewedTransaction('withdraw', issueId, controller.signal);
       setIssueStatus(issueId, 'open');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -425,10 +458,18 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Withdraw failed', 'error');
       }
     } finally {
-      if (!confirmed) txModal.close();
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
+
+  const revealedIssueIds = useRef(new Set<string>());
+  useEffect(() => {
+    revealedIssueIds.current = new Set(issues.map((issue) => issue.issue_id));
+  }, [issues]);
 
   const showCapBanner = !loading && wallet.publicKey && (globalCapReached || orgCapReached);
 
@@ -451,6 +492,18 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
           ↺ Refresh
         </button>
       </div>
+
+      {wallet.publicKey && maintainer.isLoading && (
+        <p className="org-issues-page__role" role="status" aria-live="polite">
+          Checking maintainer access…
+        </p>
+      )}
+      {wallet.publicKey && !maintainer.isLoading && !maintainer.isMaintainer && (
+        <p className="org-issues-page__role" role="status" data-testid="read-only-banner">
+          Connected as Contributor (Read-Only Mode)
+          {maintainer.error ? ' — maintainer status could not be verified.' : ''}
+        </p>
+      )}
 
       {!wallet.publicKey && (
         <div className="org-issues-page__connect">
@@ -589,6 +642,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               onWithdraw={handleWithdraw}
               busy={busyIssue === issue.issue_id}
               txHash={busyIssue === issue.issue_id ? txHash : null}
+              revealWithSkeleton={!revealedIssueIds.current.has(issue.issue_id)}
             />
           ))}
 
@@ -600,7 +654,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               aria-busy="true"
             >
               {Array.from({ length: SKELETON_COUNT }, (_, i) => (
-                <IssueCardSkeleton key={i} />
+                <SkeletonRow key={i} />
               ))}
             </div>
           )}

@@ -44,7 +44,12 @@ fn require_valid_issue_id(env: &Env, issue_id: u32) {
 
 #[inline]
 fn require_valid_org_id(env: &Env, org_id: &Symbol) {
-    if org_id.len() < 2 || org_id.len() > 32 {
+    use soroban_sdk::{SymbolStr, TryFromVal};
+    let Ok(symbol) = SymbolStr::try_from_val(env, &org_id.to_symbol_val()) else {
+        panic_with_error!(env, ContractError::InvalidOrgId);
+    };
+    let name: &str = symbol.as_ref();
+    if !(2..=32).contains(&name.len()) {
         panic_with_error!(env, ContractError::InvalidOrgId);
     }
 }
@@ -124,6 +129,19 @@ impl WorkloadGovernor {
         storage::set_maintainer(&env, &maintainer, &org_id);
         storage::bump_instance(&env);
         events::emit_maintainer_registered(&env, &admin, &maintainer, &org_id);
+    }
+
+    /// Revokes a maintainer's authorization for an organisation.
+    pub fn deregister_maintainer(env: Env, admin: Address, maintainer: Address, org_id: Symbol) {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        require_valid_org_id(&env, &org_id);
+        if storage::get_admin(&env).as_ref() != Some(&admin) {
+            panic_with_error!(&env, ContractError::UnauthorizedAdmin);
+        }
+        require_admin_auth(&env);
+        storage::remove_maintainer(&env, &maintainer, &org_id);
+        storage::bump_instance(&env);
+        events::emit_maintainer_deregistered(&env, &admin, &maintainer, &org_id);
     }
 
     /// Configures the threshold and target used to extend application TTLs.
@@ -469,6 +487,7 @@ impl WorkloadGovernor {
     /// Panics with `InvalidIssueId` if issue_id is 0 or u32::MAX.
     /// Panics with `ApplicationNotFound` if no pending application exists.
     /// Silently skips the global count TTL if that key is absent.
+    /// Emits the `app_ttl` event on success.
     pub fn extend_application_ttl(env: Env, contributor: Address, org_id: Symbol, issue_id: u32) {
         require_valid_org_id(&env, &org_id);
         require_valid_issue_id(&env, issue_id); // #601
@@ -621,6 +640,16 @@ impl WorkloadGovernor {
     /// Returns the contributor's current global pending-application count (0 if absent/expired).
     pub fn get_global_application_count(env: Env, contributor: Address) -> u32 {
         storage::get_global_app_count(&env, &contributor)
+    }
+
+    /// Returns `true` if `maintainer` is registered as a maintainer of `org_id`.
+    ///
+    /// Read-only view (no auth) so clients can decide whether to show
+    /// maintainer-only actions before a transaction would fail on-chain with
+    /// an unauthorized-maintainer error (#1261).
+    pub fn is_maintainer(env: Env, maintainer: Address, org_id: Symbol) -> bool {
+        require_valid_org_id(&env, &org_id);
+        storage::is_maintainer(&env, &maintainer, &org_id)
     }
 
     /// Returns the contributor's active assignment count for the given org (0 if absent).

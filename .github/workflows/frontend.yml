@@ -12,8 +12,8 @@ defaults:
     working-directory: frontend
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -29,17 +29,17 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Set up Node 20
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       # Cache node_modules keyed on the hash of package-lock.json so that
       # identical dependency trees reuse the cached layer without re-running npm ci.
       - name: Cache node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: frontend/node_modules
           key: frontend-node-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
@@ -51,7 +51,7 @@ jobs:
 
       # ── Fail fast: lint and type-check run before tests ──────────────────
 
-      - name: Lint (oxlint / next lint)
+      - name: Lint (oxlint)
         run: npm run lint
 
       - name: Type-check
@@ -77,15 +77,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Set up Node 20
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Cache node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: frontend/node_modules
           key: frontend-node-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
@@ -101,7 +101,7 @@ jobs:
       # Upload the static Storybook output as a downloadable artifact so
       # reviewers can preview component changes without running locally.
       - name: Upload Storybook artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: storybook-static
           path: frontend/storybook-static/

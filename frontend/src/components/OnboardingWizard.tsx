@@ -1,4 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+/**
+ * OnboardingWizard — issue #320
+ *
+ * Multi-step wizard (5 steps) guiding first-time contributors through:
+ *   1. Welcome            – intro to WorkloadGovernor
+ *   2. Install Freighter  – wallet browser extension
+ *   3. Connect Wallet     – authenticate with Freighter
+ *   4. Understanding Caps – global (15) and org (4) limits
+ *   5. Browse Issues      – discover and apply for work
+ *
+ * Features:
+ *   - Progress bar + dot indicators for current step
+ *   - Skip available after step 2 (permanently dismisses via localStorage)
+ *   - Completing all 5 steps marks onboarding done in localStorage
+ *   - Keyboard accessible: Escape closes, ArrowRight/ArrowLeft navigate,
+ *     Tab focus trap inside dialog
+ *   - Onboarding never shown again after completion or skip
+ */
+
+import { useState, useEffect, useRef, useCallback } from "react";
 import type { KeyboardEvent } from "react";
 
 export const STORAGE_KEY = "wg_onboarding_done";
@@ -270,6 +289,10 @@ export function OnboardingWizard({
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Replay / Get Started buttons
+// ---------------------------------------------------------------------------
 
 interface ReplayButtonProps {
   label?: string;
