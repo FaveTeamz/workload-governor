@@ -405,7 +405,12 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
       throw new Error(body.reason ?? body.error ?? `Transaction submission failed: ${submitResponse.status}`);
     }
 
-    const result = await submitResponse.json() as { hash: string };
+    const result = await submitResponse.json() as { hash: string; status?: string };
+    if (!result.hash) throw new Error('Transaction confirmation did not include a reference.');
+    if (result.status && result.status !== 'success') {
+      throw new Error(`Transaction was not confirmed (status: ${result.status}).`);
+    }
+    txModal.setConfirmed(result.hash);
     return result.hash;
   }
 
