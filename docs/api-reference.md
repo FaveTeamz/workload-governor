@@ -229,6 +229,20 @@ The deadline is inclusive and ledger-based: both voting and execution accept cal
 
 ---
 
+### Event stream
+
+#### `GET /api/events`
+
+Opens a Server-Sent Events stream of events emitted by the configured Soroban contract. Each contract event includes a stable SSE `id` equal to its Soroban RPC paging token. Send the last received ID as the `Last-Event-ID` request header to replay missed events in order. The server bounds replay to 500 records; an expired cursor or a replay larger than that bound emits an `event: refresh` notification requiring the client to reload its full state. Heartbeats are SSE comments and do not have IDs.
+
+```text
+id: 12345-0
+event: contract
+data: {"id":"...","ledger":12345,"topics":["..."],"value":"..."}
+```
+
+---
+
 #### `POST /api/transactions/apply`
 
 Build a transaction to call `apply_for_issue` on the contract.

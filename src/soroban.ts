@@ -53,6 +53,7 @@ export class SorobanService {
     if (SorobanRpc.Api.isSimulationError(result)) {
       throw new Error(result.error);
     }
+
     const sim = result as SorobanRpc.Api.SimulateTransactionSuccessResponse;
     return {
       fee: sim.minResourceFee,
@@ -60,6 +61,19 @@ export class SorobanService {
       readBytes: sim.transactionData.build().resources().readBytes(),
       writeBytes: sim.transactionData.build().resources().writeBytes(),
     };
+  }
+
+  getLatestLedger(): Promise<SorobanRpc.Api.GetLatestLedgerResponse> {
+    return this.server.getLatestLedger();
+  }
+
+  getEvents(
+    request: Pick<SorobanRpc.Server.GetEventsRequest, 'cursor' | 'startLedger' | 'limit'>,
+  ): Promise<SorobanRpc.Api.GetEventsResponse> {
+    return this.server.getEvents({
+      ...request,
+      filters: [{ type: 'contract', contractIds: [CONTRACT_ID] }],
+    });
   }
 
   buildApplyTx(
