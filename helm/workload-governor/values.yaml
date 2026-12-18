@@ -120,7 +120,13 @@ podDisruptionBudget:
   maxUnavailable: ""
 
 # ─── Probes ──────────────────────────────────────────────────────────────────
+deployment:
+  # -- Maximum time (seconds) allowed for the Deployment to make progress.
+  progressDeadlineSeconds: 600
+
 startupProbe:
+  # -- Disable only when the container starts within the readiness/liveness window.
+  enabled: true
   httpGet:
     path: /api/v1/health
     port: 3000
@@ -240,3 +246,24 @@ extraVolumeMounts: []
 # -- Publish the overview dashboard for Grafana sidecar discovery.
 dashboard:
   enabled: false
+
+# -- Publish a Prometheus Operator ServiceMonitor. Requires its CRD when enabled.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels: {}
+  bearerTokenSecretName: ""
+  bearerTokenSecretKey: "token"
+  # Prometheus selector labels, not Service selector labels.
+  # additionalLabels:
+  #   release: prometheus
+
+# -- Spread backend pods across zones/hosts; selectors are scoped to this release.
+topologySpreadConstraints: []
+# - maxSkew: 1
+#   topologyKey: topology.kubernetes.io/zone
+#   whenUnsatisfiable: ScheduleAnyway
+# - maxSkew: 1
+#   topologyKey: kubernetes.io/hostname
+#   whenUnsatisfiable: DoNotSchedule
