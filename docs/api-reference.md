@@ -893,6 +893,43 @@ List contract events with pagination and filtering across all organizations.
 
 ---
 
+#### `GET /api/events/counts/by-ledger`
+
+Return event counts for a bounded sequence of inclusive ledger buckets. Empty intervals are included with an event count of zero. Each bucket begins at `start_ledger + n × bucket_width`; its end is the next bucket boundary minus one, capped at `end_ledger`.
+
+**Query parameters**
+
+| Parameter | Required | Description |
+|---|---|---|
+| `start_ledger` | yes | First ledger, inclusive; integer from 1 to 2,147,483,647. |
+| `end_ledger` | yes | Final ledger, inclusive; must be at least `start_ledger`. |
+| `bucket_width` | yes | Positive integer number of ledgers per bucket. |
+| `org_id` | no | Restrict counts to one organization. |
+| `contributor` | no | Restrict counts to one contributor address. |
+| `event_type` | no | Restrict counts to one event type. |
+
+The range may produce at most 1,000 buckets; larger requests return `400` before querying the database.
+
+**Response `200`**
+
+```json
+{
+  "start_ledger": 1,
+  "end_ledger": 10,
+  "bucket_width": 3,
+  "buckets": [
+    { "start_ledger": 1, "end_ledger": 3, "event_count": 3 },
+    { "start_ledger": 4, "end_ledger": 6, "event_count": 0 },
+    { "start_ledger": 7, "end_ledger": 9, "event_count": 0 },
+    { "start_ledger": 10, "end_ledger": 10, "event_count": 1 }
+  ]
+}
+```
+
+Invalid, repeated, or missing range parameters return `400`; database failures return `500`.
+
+---
+
 ### Contributor Profiles
 
 #### `GET /contributors/{address}/stats`
@@ -911,6 +948,12 @@ Return global counters for a contributor.
 ```
 
 `global_application_count` is always in the range `0`–`15` (the global cap).
+
+The live event stream also sends a `server_shutdown` event with
+`{"reconnect":true}`, a bounded SSE `retry` interval, and then closes during
+graceful shutdown. New stream requests receive `503 server_draining` and
+`Retry-After: 5`. `SHUTDOWN_TIMEOUT_MS` configures the HTTP shutdown deadline
+(1–30 seconds; default 10 seconds); remaining sockets close at that deadline.
 
 **Errors:** `401`, `404`, `500`
 
@@ -1159,6 +1202,16 @@ GET /api/contributors/GBFZB4ALICEXK2QRSUVWXY3ZCDEJHI4JKLMNO5PQRST6UVWXYTEST/appl
 #### `GET /api/contributors/:address/assignments`
 
 List all active assignments for a contributor.
+
+An optional `org_id` scopes the result to one organization. Organization IDs
+must contain 1–100 ASCII letters, digits, underscores, or hyphens and begin
+with a letter or digit. Invalid values return `400 invalid_org_id`. Requests
+without pagination parameters retain the array response. Supplying `page` or
+`limit` returns `{ items, page, limit, total, total_pages, has_more }`; the
+organization filter is applied to both `items` and `total`. `page` defaults to
+`1`; `limit` defaults to `20` and is capped at `100`.
+
+Example: `GET /api/contributors/{address}/assignments?org_id=org_stellar_001&page=1&limit=20`
 
 **Auth:** None
 
