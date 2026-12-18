@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Ledger-bounded voting to change the global application cap; voting and execution accept the proposal's deadline ledger inclusively (#1488).
 - Added `/api/events` SSE replay from a stable `Last-Event-ID` cursor with a bounded 500-event range and full-refresh signaling for expired cursors (#1489).
+- Bounded pending SSE writes to 100 events, pause polling under backpressure, resume on `drain`, and release timers/listeners on disconnect (#1490).
 - Inline Rustdoc comments for every `pub fn` in the contract source (#68).
 - `.env.example` files for backend and frontend packages (#70).
 - This `CHANGELOG.md` and the release process documentation (#71).

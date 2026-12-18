@@ -4,6 +4,7 @@ import { SorobanService } from '../soroban';
 
 const PAGE_SIZE = 100;
 export const MAX_EVENT_REPLAY = 500;
+export const MAX_PENDING_EVENTS = 100;
 const POLL_INTERVAL_MS = 2_000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 
@@ -21,17 +22,19 @@ export interface EventStreamResponse {
   end(): void;
   on(event: 'close', listener: () => void): EventStreamResponse;
   once(event: 'drain', listener: () => void): EventStreamResponse;
-  removeListener(event: 'drain', listener: () => void): EventStreamResponse;
+  removeListener(event: 'close' | 'drain', listener: () => void): EventStreamResponse;
 }
 
 export interface EventStreamOptions {
   pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
+  maxPendingEvents?: number;
 }
 
 const defaultOptions: Required<EventStreamOptions> = {
   pollIntervalMs: POLL_INTERVAL_MS,
   heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
+  maxPendingEvents: MAX_PENDING_EVENTS,
 };
 
 function isValidCursor(cursor: string): boolean {
@@ -168,6 +171,13 @@ export async function startEventStream(
 
   let closed = false;
   let polling = false;
+  let backpressured = false;
+  const timers: {
+    poll?: ReturnType<typeof setInterval>;
+    heartbeat?: ReturnType<typeof setInterval>;
+  } = {};
+  let drainListener: (() => void) | undefined;
+  const pendingEvents: EventRecord[] = [];
   let scanLedger = Math.max(1, range.latestLedger - 1);
   const configured = { ...defaultOptions, ...options };
   const seen = new Set<string>();
@@ -188,19 +198,22 @@ export async function startEventStream(
     return true;
   };
 
-  const writeEvent = (event: EventRecord): void => {
-    if (remember(event.id)) {
-      res.write(eventFrame(event));
-    }
-  };
-
   const cleanup = (): void => {
     if (closed) {
       return;
     }
     closed = true;
-    clearInterval(pollTimer);
-    clearInterval(heartbeatTimer);
+    if (timers.poll) {
+      clearInterval(timers.poll);
+    }
+    if (timers.heartbeat) {
+      clearInterval(timers.heartbeat);
+    }
+    if (drainListener) {
+      res.removeListener('drain', drainListener);
+      drainListener = undefined;
+    }
+    res.removeListener('close', cleanup);
   };
 
   const sendFullRefresh = (reason: string): void => {
@@ -211,8 +224,46 @@ export async function startEventStream(
     }
   };
 
+  const flushPendingEvents = (): void => {
+    while (!closed && !backpressured && pendingEvents.length > 0) {
+      const event = pendingEvents.shift();
+      if (event) {
+        writeFrame(eventFrame(event));
+      }
+    }
+  };
+
+  const waitForDrain = (): void => {
+    if (drainListener) {
+      return;
+    }
+    drainListener = () => {
+      if (drainListener) {
+        res.removeListener('drain', drainListener);
+        drainListener = undefined;
+      }
+      if (!closed) {
+        backpressured = false;
+        flushPendingEvents();
+      }
+    };
+    res.once('drain', drainListener);
+  };
+
+  const writeFrame = (frame: string): void => {
+    if (!res.write(frame)) {
+      backpressured = true;
+      waitForDrain();
+    }
+  };
+
+  const disconnectSlowSubscriber = (): void => {
+    res.end();
+    cleanup();
+  };
+
   const poll = async (): Promise<void> => {
-    if (closed || polling) {
+    if (closed || polling || backpressured) {
       return;
     }
     polling = true;
@@ -224,7 +275,7 @@ export async function startEventStream(
       }
       scanLedger = Math.max(scanLedger, liveRange.latestLedger - 1);
       for (const event of liveRange.events) {
-        writeEvent(event);
+        enqueueEvent(event);
       }
     } catch (error) {
       if (isExpiredCursorError(error)) {
@@ -239,19 +290,41 @@ export async function startEventStream(
     }
   };
 
+  const enqueueEvent = (event: EventRecord): void => {
+    if (closed || !remember(event.id)) {
+      return;
+    }
+    if (backpressured) {
+      if (pendingEvents.length >= configured.maxPendingEvents) {
+        disconnectSlowSubscriber();
+      } else {
+        pendingEvents.push(event);
+      }
+      return;
+    }
+    writeFrame(eventFrame(event));
+  };
+
+  const writeEvent = (event: EventRecord): void => {
+    enqueueEvent(event);
+  };
+
+  res.on('close', cleanup);
   for (const event of range.events) {
     writeEvent(event);
   }
+  if (closed) {
+    return;
+  }
 
-  const pollTimer = setInterval(() => {
+  timers.poll = setInterval(() => {
     void poll();
   }, configured.pollIntervalMs);
-  const heartbeatTimer = setInterval(() => {
-    if (!closed) {
-      res.write(': heartbeat\n\n');
+  timers.heartbeat = setInterval(() => {
+    if (!closed && !backpressured) {
+      writeFrame(': heartbeat\n\n');
     }
   }, configured.heartbeatIntervalMs);
-  res.on('close', cleanup);
 }
 
 function sendRefresh(res: EventStreamResponse, reason: string): void {
