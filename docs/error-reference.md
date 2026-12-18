@@ -21,8 +21,11 @@ Complete list of error codes for WorkloadGovernor.
 | 15 | `ProposalNotFound` | Governance `proposal_id` does not exist |
 | 16 | `ProposalExpired` | Proposal TTL (~7 days) elapsed before execution |
 | 17 | `AlreadyVoted` | Maintainer has already voted on this proposal |
-| 18 | `QuorumNotMet` | Total votes (yes + no) < 3 at execution time |
+| 18 | `QuorumNotMet` | Fewer than 3 distinct organisations voted at execution time |
 | 19 | `InsufficientApproval` | Yes votes are <= 50% of total votes |
+| 24 | `ProposalDeadlineOverflow` | Current ledger plus governance duration exceeds `u32`; proposal creation fails before allocating an ID |
+| 25 | `OrganizationAlreadyVoted` | Another maintainer from this organisation already voted on the proposal |
+| 26 | `ProposalAlreadyExecuted` | The proposal has already been executed and cannot run again |
 
 ---
 

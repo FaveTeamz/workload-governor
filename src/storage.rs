@@ -561,6 +561,10 @@ fn vote_key(proposal_id: u32, voter: &Address) -> (Symbol, u32, Address) {
     (symbol_short!("w"), proposal_id, voter.clone())
 }
 
+fn organization_vote_key(proposal_id: u32, org_id: &Symbol) -> (Symbol, u32, Symbol) {
+    (symbol_short!("o"), proposal_id, org_id.clone())
+}
+
 fn proposal_counter_key() -> Symbol {
     symbol_short!("r")
 }
@@ -602,6 +606,11 @@ pub(crate) fn has_voted(env: &Env, proposal_id: u32, voter: &Address) -> bool {
         .unwrap_or(false)
 }
 
+/// Returns whether an organization already contributed its vote to this proposal.
+pub(crate) fn organization_has_voted(env: &Env, proposal_id: u32, org_id: &Symbol) -> bool {
+    env.storage().temporary().get::<_, bool>(&organization_vote_key(proposal_id, org_id)).unwrap_or(false)
+}
+
 /// Records that `voter` has voted on `proposal_id`.
 pub(crate) fn set_voted(env: &Env, proposal_id: u32, voter: &Address) {
     let key = vote_key(proposal_id, voter);
@@ -609,6 +618,13 @@ pub(crate) fn set_voted(env: &Env, proposal_id: u32, voter: &Address) {
     env.storage()
         .temporary()
         .extend_ttl(&key, PROPOSAL_TTL_LEDGERS, PROPOSAL_TTL_LEDGERS);
+}
+
+/// Records the single organization-level participation for a proposal.
+pub(crate) fn set_organization_voted(env: &Env, proposal_id: u32, org_id: &Symbol) {
+    let key = organization_vote_key(proposal_id, org_id);
+    env.storage().temporary().set(&key, &true);
+    env.storage().temporary().extend_ttl(&key, PROPOSAL_TTL_LEDGERS, PROPOSAL_TTL_LEDGERS);
 }
 
 /// Returns the current effective global application cap (override if set, else GLOBAL_APP_LIMIT).
