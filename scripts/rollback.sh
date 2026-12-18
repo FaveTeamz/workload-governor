@@ -11,6 +11,8 @@
 #   --image-sha <sha>         Build a new task definition revision pointing at
 #                             <registry>/<repo>:<sha>.  Ignored when --task-definition
 #                             is supplied.
+#   --execute                Register/update AWS resources after target validation.
+#                             Without this flag the script only previews.
 #   --health-url <url>        Override the smoke-test endpoint.
 #
 # Positional arguments (required):
@@ -37,6 +39,7 @@ TARGET_TASK_DEF_ARN=""
 TARGET_SHA=""
 ROLLBACK_TIMEOUT="${ROLLBACK_TIMEOUT:-300}"
 HEALTH_URL="${HEALTH_URL:-}"
+PREVIEW_ONLY=true
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -51,6 +54,14 @@ while [[ $# -gt 0 ]]; do
     --health-url)
       HEALTH_URL="${2:?--health-url requires a value}"
       shift 2
+      ;;
+    --preview)
+      PREVIEW_ONLY=true
+      shift
+      ;;
+    --execute)
+      PREVIEW_ONLY=false
+      shift
       ;;
     --*)
       echo "ERROR: Unknown option: $1" >&2
@@ -129,21 +140,27 @@ print(json.dumps(arns[:5]))
   echo "==> Stored 5 most recent ARNs in SSM."
 }
 
-_store_task_def_history || echo "WARNING: Could not persist task definition history (non-fatal)."
-
 # ── 1. Resolve the target task definition ARN ────────────────────────────────
+IMAGE_TASK_DEF_JSON=""
+TARGET_IMAGE=""
 if [[ -n "$TARGET_TASK_DEF_ARN" ]]; then
   # Explicit ARN supplied — use it directly
   echo "==> Target task definition (explicit): ${TARGET_TASK_DEF_ARN}"
 elif [[ -n "$TARGET_SHA" ]]; then
-  # Build a new revision from an image SHA
+  # Build the same planned task definition for preview and execution. Only
+  # execution registers the revision in AWS.
+  [[ "$TARGET_SHA" =~ ^[A-Fa-f0-9]{7,64}$ ]] || {
+    echo "ERROR: image SHA must contain 7–64 hexadecimal characters." >&2
+    exit 1
+  }
   echo "==> Building new task definition revision from image SHA: ${TARGET_SHA}"
 
   CURRENT_IMAGE=$(aws ecs describe-task-definition \
     --task-definition "$CURRENT_TASK_DEF_ARN" \
     --query "taskDefinition.containerDefinitions[0].image" --output text)
-  IMAGE_REPO="${CURRENT_IMAGE%%:*}"
+  IMAGE_REPO=$(python3 -c 'import sys; image=sys.argv[1]; slash=image.rfind("/"); colon=image.rfind(":"); print(image[:colon] if colon > slash else image)' "$CURRENT_IMAGE")
   NEW_IMAGE="${IMAGE_REPO}:${TARGET_SHA}"
+  TARGET_IMAGE="$NEW_IMAGE"
 
   CURRENT_TD_JSON=$(aws ecs describe-task-definition \
     --task-definition "$CURRENT_TASK_DEF_ARN" \
@@ -159,10 +176,7 @@ for key in ('taskDefinitionArn','revision','status','requiresAttributes',
 print(json.dumps(td))
 ")
 
-  TARGET_TASK_DEF_ARN=$(aws ecs register-task-definition \
-    --cli-input-json "$UPDATED_JSON" \
-    --query "taskDefinition.taskDefinitionArn" --output text)
-  echo "==> Registered: ${TARGET_TASK_DEF_ARN}"
+  IMAGE_TASK_DEF_JSON="$UPDATED_JSON"
 else
   # Default: the previous stable revision (current revision - 1)
   PREV_REVISION=$(( CURRENT_REVISION - 1 ))
@@ -174,24 +188,69 @@ else
   echo "==> Defaulting to previous revision: ${TARGET_TASK_DEF_ARN}"
 fi
 
-# ── 2. Pre-flight: verify target task definition is ACTIVE ───────────────────
-echo "==> Pre-flight check: verifying target task definition status..."
-TD_STATUS=$(aws ecs describe-task-definition \
-  --task-definition "$TARGET_TASK_DEF_ARN" \
-  --query "taskDefinition.status" --output text 2>/dev/null || echo "NOT_FOUND")
+# ── 2. Validate target before any write ───────────────────────────────────────
+if [[ -n "$TARGET_TASK_DEF_ARN" ]]; then
+  echo "==> Pre-flight check: verifying target task definition status..."
+  TD_STATUS=$(aws ecs describe-task-definition \
+    --task-definition "$TARGET_TASK_DEF_ARN" \
+    --query "taskDefinition.status" --output text 2>/dev/null || echo "NOT_FOUND")
 
-if [[ "$TD_STATUS" == "NOT_FOUND" ]]; then
-  echo "ERROR: Task definition not found: ${TARGET_TASK_DEF_ARN}" >&2
-  slack_notify "❌ *Rollback ABORTED* — task definition not found: \`${TARGET_TASK_DEF_ARN}\`  operator: ${OPERATOR}  timestamp: ${TIMESTAMP}"
-  exit 1
+  if [[ "$TD_STATUS" == "NOT_FOUND" ]]; then
+    echo "ERROR: Task definition not found: ${TARGET_TASK_DEF_ARN}" >&2
+    [[ "$PREVIEW_ONLY" == "true" ]] || slack_notify "❌ *Rollback ABORTED* — task definition not found: \`${TARGET_TASK_DEF_ARN}\`  operator: ${OPERATOR}  timestamp: ${TIMESTAMP}"
+    exit 1
+  fi
+
+  if [[ "$TD_STATUS" != "ACTIVE" ]]; then
+    echo "ERROR: Task definition ${TARGET_TASK_DEF_ARN} is in state '${TD_STATUS}', expected ACTIVE." >&2
+    [[ "$PREVIEW_ONLY" == "true" ]] || slack_notify "❌ *Rollback ABORTED* — task definition \`${TARGET_TASK_DEF_ARN}\` is \`${TD_STATUS}\`  operator: ${OPERATOR}  timestamp: ${TIMESTAMP}"
+    exit 1
+  fi
+  echo "==> Pre-flight passed: ${TARGET_TASK_DEF_ARN} is ACTIVE."
 fi
 
-if [[ "$TD_STATUS" != "ACTIVE" ]]; then
-  echo "ERROR: Task definition ${TARGET_TASK_DEF_ARN} is in state '${TD_STATUS}', expected ACTIVE." >&2
-  slack_notify "❌ *Rollback ABORTED* — task definition \`${TARGET_TASK_DEF_ARN}\` is \`${TD_STATUS}\`  operator: ${OPERATOR}  timestamp: ${TIMESTAMP}"
-  exit 1
+if [[ "$PREVIEW_ONLY" == "true" ]]; then
+  echo ""
+  echo "ROLLBACK PREVIEW — no AWS resources were changed."
+  echo "Affected ECS service: ${CLUSTER}/${SERVICE}"
+  echo "Current task definition: ${CURRENT_TASK_DEF_ARN}"
+  if [[ -n "$TARGET_IMAGE" ]]; then
+    echo "Planned target: new revision of ${FAMILY} with image ${TARGET_IMAGE}"
+    echo "Target task definition is registered only when execution is explicitly selected."
+  else
+    echo "Resolved target task definition: ${TARGET_TASK_DEF_ARN}"
+  fi
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      echo "## Rollback preview"
+      echo "- Mode: read-only preview"
+      echo "- Affected ECS service: \`${CLUSTER}/${SERVICE}\`"
+      echo "- Current task definition: \`${CURRENT_TASK_DEF_ARN}\`"
+      if [[ -n "$TARGET_IMAGE" ]]; then
+        echo "- Planned image: \`${TARGET_IMAGE}\` (revision not registered)"
+      else
+        echo "- Resolved target task definition: \`${TARGET_TASK_DEF_ARN}\`"
+      fi
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
 fi
-echo "==> Pre-flight passed: ${TARGET_TASK_DEF_ARN} is ACTIVE."
+
+if [[ -n "$IMAGE_TASK_DEF_JSON" ]]; then
+  TARGET_TASK_DEF_ARN=$(aws ecs register-task-definition \
+    --cli-input-json "$IMAGE_TASK_DEF_JSON" \
+    --query "taskDefinition.taskDefinitionArn" --output text)
+  echo "==> Registered: ${TARGET_TASK_DEF_ARN}"
+  TD_STATUS=$(aws ecs describe-task-definition \
+    --task-definition "$TARGET_TASK_DEF_ARN" \
+    --query "taskDefinition.status" --output text)
+  [[ "$TD_STATUS" == "ACTIVE" ]] || {
+    echo "ERROR: Registered task definition is not ACTIVE (${TD_STATUS})." >&2
+    exit 1
+  }
+fi
+
+_store_task_def_history || echo "WARNING: Could not persist task definition history (non-fatal)."
 
 # ── 3. Update the ECS service ─────────────────────────────────────────────────
 echo "==> Updating ECS service to use task definition: ${TARGET_TASK_DEF_ARN}"
