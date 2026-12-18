@@ -466,6 +466,19 @@ export class SorobanService {
     };
   }
 
+  getLatestLedger(): Promise<SorobanRpc.Api.GetLatestLedgerResponse> {
+    return this.server.getLatestLedger();
+  }
+
+  getEvents(
+    request: Pick<SorobanRpc.Server.GetEventsRequest, 'cursor' | 'startLedger' | 'limit'>,
+  ): Promise<SorobanRpc.Api.GetEventsResponse> {
+    return this.server.getEvents({
+      ...request,
+      filters: [{ type: 'contract', contractIds: [CONTRACT_ID] }],
+    });
+  }
+
   buildApplyTx(
     contributor: string,
     orgId: string,

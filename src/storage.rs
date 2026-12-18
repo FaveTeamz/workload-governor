@@ -7,12 +7,13 @@
 //!                      so the contract itself never gets archived.
 //!
 //! All key prefixes are distinct `symbol_short!` values — zero collision guarantee:
-//!   "g", "a", "d", "m", "o", "s", "v", "t", "u", "p", "w", "c", "r", "n"
-//!   The one-character symbols minimize XDR string padding while remaining unique.
+//!   "g_apps", "app", "admin", "maint", "o_asgn", "asgn", "g_cap",
+//!   "cap_prop", "ballot", "schema"
 
-use soroban_sdk::{panic_with_error, Address, Env, Symbol, Vec, symbol_short};
+use soroban_sdk::{panic_with_error, symbol_short, Address, Env, Symbol};
 
 use crate::errors::ContractError;
+use crate::CapProposal;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -37,6 +38,9 @@ pub const GLOBAL_APP_LIMIT: u32 = 15;
 
 /// Maximum number of active assignments a contributor may hold per org.
 pub const ORG_ASSIGNMENT_LIMIT: u32 = 4;
+
+/// Schema version written by initialization and the v1-to-v2 migration.
+pub const SCHEMA_VERSION_V2: u32 = 2;
 
 /// TTL threshold/extend-to for the contract instance (persistent) entry.
 /// ~30 days at 5 s/ledger — keeps the contract alive between operator bumps.
@@ -100,6 +104,82 @@ pub(crate) fn remove_global_app_count(env: &Env, contributor: &Address) {
     env.storage().temporary().remove(&key);
 }
 
+// ---------------------------------------------------------------------------
+// Persistent storage — Global Application Cap Governance
+// ---------------------------------------------------------------------------
+
+fn global_app_cap_key() -> Symbol {
+    symbol_short!("g_cap")
+}
+
+/// Returns the configured application cap, or the legacy cap for existing deployments.
+pub(crate) fn get_global_app_cap(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&global_app_cap_key())
+        .unwrap_or(GLOBAL_APP_LIMIT)
+}
+
+pub(crate) fn set_global_app_cap(env: &Env, cap: u32) {
+    env.storage().persistent().set(&global_app_cap_key(), &cap);
+}
+
+fn schema_version_key() -> Symbol {
+    symbol_short!("schema")
+}
+
+/// Returns the persisted schema version, using v1 for pre-marker deployments.
+pub(crate) fn get_schema_version(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&schema_version_key())
+        .unwrap_or(1)
+}
+
+pub(crate) fn set_schema_version(env: &Env, version: u32) {
+    env.storage()
+        .persistent()
+        .set(&schema_version_key(), &version);
+}
+
+#[cfg(any(test, feature = "testutils"))]
+pub(crate) fn remove_schema_version(env: &Env) {
+    env.storage().persistent().remove(&schema_version_key());
+}
+
+fn cap_proposal_key(proposal_id: u32) -> (Symbol, u32) {
+    (symbol_short!("cap_prop"), proposal_id)
+}
+
+pub(crate) fn get_cap_proposal(env: &Env, proposal_id: u32) -> Option<CapProposal> {
+    env.storage()
+        .persistent()
+        .get(&cap_proposal_key(proposal_id))
+}
+
+pub(crate) fn set_cap_proposal(env: &Env, proposal_id: u32, proposal: &CapProposal) {
+    env.storage()
+        .persistent()
+        .set(&cap_proposal_key(proposal_id), proposal);
+}
+
+fn cap_ballot_key(proposal_id: u32, voter: &Address) -> (Symbol, u32, Address) {
+    (symbol_short!("ballot"), proposal_id, voter.clone())
+}
+
+pub(crate) fn has_cap_ballot(env: &Env, proposal_id: u32, voter: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&cap_ballot_key(proposal_id, voter))
+        .unwrap_or(false)
+}
+
+pub(crate) fn set_cap_ballot(env: &Env, proposal_id: u32, voter: &Address) {
+    env.storage()
+        .persistent()
+        .set(&cap_ballot_key(proposal_id, voter), &true);
+}
+
 /// Extends the TTL of the contributor's global pending-application count entry.
 pub(crate) fn extend_global_app_count_ttl(env: &Env, contributor: &Address) {
     let key = global_app_count_key(contributor);
@@ -147,23 +227,13 @@ pub(crate) fn has_app_entry(
 }
 
 /// Writes the application presence sentinel (`true`).
-pub(crate) fn set_app_entry(
-    env: &Env,
-    contributor: &Address,
-    org_id: &Symbol,
-    issue_id: u32,
-) {
+pub(crate) fn set_app_entry(env: &Env, contributor: &Address, org_id: &Symbol, issue_id: u32) {
     let key = app_entry_key(contributor, org_id, issue_id);
     env.storage().temporary().set(&key, &true);
 }
 
 /// Removes the application entry for this contributor/org/issue triple.
-pub(crate) fn remove_app_entry(
-    env: &Env,
-    contributor: &Address,
-    org_id: &Symbol,
-    issue_id: u32,
-) {
+pub(crate) fn remove_app_entry(env: &Env, contributor: &Address, org_id: &Symbol, issue_id: u32) {
     let key = app_entry_key(contributor, org_id, issue_id);
     env.storage().temporary().remove(&key);
 }
@@ -288,11 +358,7 @@ fn org_assignment_count_key(contributor: &Address, org_id: &Symbol) -> (Symbol, 
 }
 
 /// Returns the contributor's active assignment count for `org_id` (0 if absent).
-pub(crate) fn get_org_assignment_count(
-    env: &Env,
-    contributor: &Address,
-    org_id: &Symbol,
-) -> u32 {
+pub(crate) fn get_org_assignment_count(env: &Env, contributor: &Address, org_id: &Symbol) -> u32 {
     let key = org_assignment_count_key(contributor, org_id);
     env.storage().persistent().get(&key).unwrap_or(0)
 }
@@ -309,11 +375,7 @@ pub(crate) fn set_org_assignment_count(
 }
 
 /// Removes the org assignment count entry (called when count reaches 0).
-pub(crate) fn remove_org_assignment_count(
-    env: &Env,
-    contributor: &Address,
-    org_id: &Symbol,
-) {
+pub(crate) fn remove_org_assignment_count(env: &Env, contributor: &Address, org_id: &Symbol) {
     let key = org_assignment_count_key(contributor, org_id);
     env.storage().persistent().remove(&key);
 }
@@ -353,23 +415,13 @@ pub(crate) fn has_assignment(
 }
 
 /// Writes the assignment presence sentinel (`true`).
-pub(crate) fn set_assignment(
-    env: &Env,
-    org_id: &Symbol,
-    issue_id: u32,
-    contributor: &Address,
-) {
+pub(crate) fn set_assignment(env: &Env, org_id: &Symbol, issue_id: u32, contributor: &Address) {
     let key = assignment_entry_key(org_id, issue_id, contributor);
     env.storage().persistent().set(&key, &true);
 }
 
 /// Removes the active assignment entry.
-pub(crate) fn remove_assignment(
-    env: &Env,
-    org_id: &Symbol,
-    issue_id: u32,
-    contributor: &Address,
-) {
+pub(crate) fn remove_assignment(env: &Env, org_id: &Symbol, issue_id: u32, contributor: &Address) {
     let key = assignment_entry_key(org_id, issue_id, contributor);
     env.storage().persistent().remove(&key);
 }

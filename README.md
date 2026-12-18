@@ -12,7 +12,7 @@ A production-ready Soroban smart contract for the **AlignmentDrips Wave** platfo
 
 WorkloadGovernor enforces structural fairness caps on developer workloads across open-source organizations:
 
-- **Global cap**: max 15 pending applications per contributor across all orgs
+- **Global cap**: max 15 pending applications per contributor across all orgs by default; changeable by an on-chain vote
 - **Org cap**: max 4 active assignments per contributor per organization
 
 This prevents a small group of faster developers from monopolizing open-source tasks.
@@ -25,8 +25,13 @@ This prevents a small group of faster developers from monopolizing open-source t
 | `register_maintainer(admin, maintainer, org_id)` | Admin | Authorize a maintainer for an org |
 | `deregister_maintainer(admin, maintainer, org_id)` | Admin | Revoke a maintainer's authorization for an org |
 | `upgrade(new_wasm_hash)` | Admin | Upgrade the contract WASM |
-| `propose_admin(current_admin, new_admin)` | Admin | Step 1: nominate a new admin address |
-| `accept_admin(new_admin)` | Pending admin | Step 2: accept the pending admin nomination |
+| `migrate_v1_to_v2(admin)` | Admin | Migrate legacy schema v1 and store schema v2 |
+| `get_schema_version()` | Anyone | Read the persisted schema version (legacy fallback: v1) |
+| `propose_global_application_cap(admin, proposal_id, new_cap, deadline_ledger)` | Admin | Create a cap-change proposal |
+| `vote_on_cap_proposal(voter, proposal_id, approve)` | Voter | Cast one authenticated yes/no vote |
+| `execute_cap_proposal(proposal_id)` | Anyone | Apply a proposal with more yes than no votes |
+| `get_global_application_limit()` | Anyone | Query the active global cap |
+| `get_cap_proposal(proposal_id)` | Anyone | Query proposal status and vote tallies |
 | `apply_for_issue(contributor, org_id, issue_id)` | Contributor | Submit a pending application |
 | `withdraw_application(contributor, org_id, issue_id)` | Contributor | Cancel a pending application |
 | `assign_issue(maintainer, contributor, org_id, issue_id)` | Maintainer | Convert application to assignment |
@@ -48,13 +53,21 @@ This prevents a small group of faster developers from monopolizing open-source t
 | 3 | `UnauthorizedAdmin` | Wrong admin credentials, or `accept_admin` caller doesn't match pending admin |
 | 4 | `UnauthorizedMaintainer` | Maintainer not registered for org |
 | 5 | `UnauthorizedContributor` | Auth failure on contributor call |
-| 6 | `GlobalApplicationLimitReached` | Contributor has 15 pending applications |
+| 6 | `GlobalApplicationLimitReached` | Contributor reached the active global cap |
 | 7 | `OrgAssignmentLimitReached` | Contributor has 4 active assignments in org |
 | 8 | `DuplicateApplication` | Same (contributor, org, issue) applied twice |
 | 9 | `ApplicationNotFound` | Application does not exist |
 | 10 | `AssignmentNotFound` | Assignment does not exist |
 | 11 | `AlreadyAssigned` | Issue already has an active assignment |
-| 12 | `SnapshotOrgLimitExceeded` | More than 10 org IDs passed to `get_contributor_snapshot` |
+| 12 | `CapProposalAlreadyExists` | Proposal identifier is already in use |
+| 13 | `CapProposalNotFound` | Proposal does not exist |
+| 14 | `AlreadyVoted` | Voter already voted on proposal |
+| 15 | `ProposalExpired` | Call is after the inclusive deadline ledger |
+| 16 | `ProposalNotApproved` | Yes votes do not exceed no votes |
+| 17 | `CapProposalAlreadyExecuted` | Proposal has already executed |
+| 18 | `InvalidGlobalApplicationCap` | Proposed cap is zero |
+| 19 | `InvalidProposalDeadline` | Deadline is before the current ledger |
+| 20 | `SchemaVersionMismatch` | The current schema is not eligible for v1-to-v2 migration |
 
 ## Storage Design
 
@@ -68,9 +81,12 @@ This prevents a small group of faster developers from monopolizing open-source t
 | Maintainer | Persistent | `("maint", maintainer, org_id)` | `bool` |
 | Org Assignment Count | Persistent | `("o_asgn", contributor, org_id)` | `u32` |
 | Assignment Entry | Persistent | `("asgn", org_id, issue_id, contributor)` | `bool` |
-| Org Assignment Cap | Persistent | `("o_cap", org_id)` | `u32` |
+| Global Application Cap | Persistent | `"g_cap"` | `u32` |
+| Cap Proposal | Persistent | `("cap_prop", proposal_id)` | `CapProposal` |
+| Cap Proposal Ballot | Persistent | `("ballot", proposal_id, voter)` | `bool` |
+| Schema Version | Persistent | `"schema"` | `u32` |
 
-All key prefixes are distinct — zero key collision guarantee.
+All ten key prefixes are distinct — zero key collision guarantee.
 
 ## Documentation
 
@@ -80,7 +96,7 @@ All key prefixes are distinct — zero key collision guarantee.
 | [docs/video-scripts/quickstart.md](docs/video-scripts/quickstart.md) | 10-minute developer quickstart video script and companion text guide |
 | [docs/admin-guide.md](docs/admin-guide.md) | Admin operational procedures: initialisation, maintainer onboarding/offboarding, upgrades |
 | [docs/storage-design.md](docs/storage-design.md) | Storage key patterns, TTL semantics, and collision-free proof |
-| [docs/error-reference.md](docs/error-reference.md) | All error codes with causes, resolutions, and example scenarios |
+| [docs/error-reference.md](docs/error-reference.md) | All contract error codes with causes, resolutions, and example scenarios |
 | [docs/api-reference.md](docs/api-reference.md) | Complete REST API reference with request/response examples |
 | [docs/testing.md](docs/testing.md) | Testing guide — all test layers, how to run them, and CI pipeline map |
 | [docs/runbooks/admin-key-rotation.md](docs/runbooks/admin-key-rotation.md) | Emergency admin key rotation procedure |

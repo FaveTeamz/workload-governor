@@ -420,22 +420,14 @@ event log. It must be re-queried after a transaction to show the new event.
    event silently dropped).
 
 **Failure modes:**
-
-| Symptom | Likely cause | Fix |
-|---------|-------------|-----|
-| UI shows stale data indefinitely | Frontend stopped polling after Stage 5 | Poll `/api/events` for 30 s after success |
-| API returns empty events | Wrong filter params or indexer lag | Try without filters; wait 10 s and retry |
-| `500 internal server error` from `/api/events` | DB connection issue | Check PostgreSQL connectivity |
-
-**Debugging:**
-```bash
-# Poll directly to verify event is indexed
-curl "http://localhost:3000/api/events?org_id=myorg&event_type=applied"
-
-# Tail backend logs for indexer activity
-# Look for lines like: { message: 'Event indexer started' }
-# And absence of: { message: 'Event polling error' }
-```
+- `tx_bad_auth` → wrong signer. Check that Freighter is using the correct
+  account for the operation.
+- `tx_bad_seq` → sequence number changed between build and submit. Re-fetch
+  sequence and rebuild from Step 2.
+- `tx_insufficient_fee` → fee market spike. Increase base fee multiplier.
+- Contract error (error codes 1–20) → the transaction executed but the
+  contract panicked. The `ERROR` status includes the error code. Map it
+  using the error table in README.md.
 
 ---
 

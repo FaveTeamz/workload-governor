@@ -1,8 +1,6 @@
 # Storage Design
 
-WorkloadGovernor uses three Soroban storage tiers and compact, distinct key prefixes to manage contract state.
-
-> **Why this design?** The rationale for the compact prefix schema — including alternatives considered and the collision-freedom proof — is documented in [ADR-001: Soroban Storage Key Design](adr/ADR-001-storage-key-design.md).
+WorkloadGovernor uses three Soroban storage tiers and ten distinct key prefixes to manage contract state.
 
 ## Storage Tiers
 
@@ -51,7 +49,7 @@ The proposed two- and three-character prefixes occupy the same 12 bytes as the a
 | Value | `u32` |
 | TTL | `APP_TTL_LEDGERS` = 17 280 ledgers (~24 h) |
 
-**Purpose:** Tracks how many pending applications a contributor holds across all organisations. Capped at `GLOBAL_APP_LIMIT = 15`.
+**Purpose:** Tracks how many pending applications a contributor holds across all organisations. Capped at the active global cap, which defaults to `GLOBAL_APP_LIMIT = 15`.
 
 **Example key:**
 ```
@@ -190,69 +188,55 @@ When the contributor's last application is withdrawn or assigned, the index entr
 
 ---
 
-### 8 — Per-Org Assignment Cap
+### 7 — Global Application Cap
 
 | Field | Value |
 |---|---|
 | Tier | Persistent |
-| Key type | `(Symbol, Symbol)` |
-| Prefix | `"o_cap"` |
+| Key type | `Symbol` |
+| Prefix | `"g_cap"` |
 | Value | `u32` |
 
-**Purpose:** Stores a per-org override for the maximum number of active assignments a contributor may hold within a specific organisation. When absent callers fall back to `ORG_ASSIGNMENT_LIMIT = 4`. Valid range: `[1, 20]`.
+**Purpose:** Stores the active global application cap after a governance proposal executes. If absent, reads fall back to the legacy value of 15, so existing contract deployments retain their behavior.
 
-**Example key:**
-```
-("o_cap", "stellar-org")
-```
+---
 
-**Example value:** `8`
+### 8 — Cap Proposal
 
-**Who writes it:** Admin only, via the `set_org_cap(admin, org_id, cap)` contract function introduced in v0.2. No other role can write this key. The value is validated at write time — values outside `[1, 20]` are rejected with `InvalidOrgCap` (code 16).
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `(Symbol, u32)` |
+| Prefix | `"cap_prop"` |
+| Value | `CapProposal` |
 
-**Default behaviour when absent:** The key is optional. `assign_issue` reads it with `unwrap_or(ORG_ASSIGNMENT_LIMIT)`, so any org without an explicit cap entry behaves as if the global default of 4 were stored. Adding a new org does not require writing this key unless a non-default cap is needed.
+**Purpose:** Stores a proposed cap, its inclusive deadline ledger, yes/no tallies, and whether it has been executed.
 
-**Interaction with `OrgAssignmentLimitReached` (error 7):** In `assign_issue`, after the contributor's org assignment count is fetched from `("o_asgn", contributor, org_id)`, the effective cap is determined by reading this key:
+---
 
-```rust
-let cap = storage::get_org_cap(&env, &org_id).unwrap_or(ORG_ASSIGNMENT_LIMIT);
-if asgn_count >= cap {
-    panic_with_error!(&env, ContractError::OrgAssignmentLimitReached);
-}
-```
+### 9 — Cap Proposal Ballot
 
-A contributor blocked by error 7 in an org with a raised cap is blocked at the *org's* cap, not the global default. See [docs/error-reference.md — Error 7](error-reference.md#error-7--orgassignmentlimitreached) for resolution steps.
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `(Symbol, u32, Address)` |
+| Prefix | `"ballot"` |
+| Value | `bool` (always `true`, presence sentinel) |
 
-**Upgrade path:** To raise the cap for an org in production:
+**Purpose:** Prevents an address from voting more than once on a proposal.
 
-1. Confirm the request comes from the platform governance process (see [docs/runbooks/cap-emergency-increase.md](runbooks/cap-emergency-increase.md)).
-2. Call `set_org_cap` as the admin:
+---
 
-   ```bash
-   stellar contract invoke \
-     --id "$CONTRACT_ID" \
-     --network testnet \
-     --source <admin-account> \
-     -- set_org_cap \
-     --admin <ADMIN_ADDRESS> \
-     --org_id <ORG_ID> \
-     --cap <NEW_CAP>
-   ```
+### 10 — Schema Version
 
-3. Verify the stored value:
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `Symbol` |
+| Prefix | `"schema"` |
+| Value | `u32` |
 
-   ```bash
-   stellar contract invoke \
-     --id "$CONTRACT_ID" \
-     --network testnet \
-     -- get_org_cap \
-     --org_id <ORG_ID>
-   # Expected: <NEW_CAP>
-   ```
-
-The cap change takes effect immediately for subsequent `assign_issue` calls. Existing assignments are not affected.
-
-See [docs/admin-guide.md](admin-guide.md) for the full org cap management procedure.
+**Purpose:** Identifies the persisted storage schema independently of the deployed WASM version. A missing marker reads as legacy schema v1; initialization and a successful v1-to-v2 migration store version 2.
 
 ---
 
@@ -299,346 +283,26 @@ This section documents edge-case behaviour when temporary storage entries expire
 // get_global_app_count returns 0 when key is absent
 env.storage().temporary().get(&key).unwrap_or(0)
 
-// has_app_entry returns false when key is absent
-env.storage().temporary().get::<_, bool>(&key).unwrap_or(false)
-```
-
-**Prevention:** Call `extend_application_ttl(C, O, I)` periodically during an active Wave to keep the application alive.
-
----
-
-### Scenario B — Global count key absent while per-issue entry is still live
-
-**Setup:** A prior `withdraw_application` decremented the global count to zero and deleted `("g_apps", C)`. The contributor then re-applied, creating a new `("app", C, O, I)` entry but the global count key was not re-created before expiry of the old one. (In practice this cannot happen via normal contract calls, but a migration script could leave this state.)
-
-**What happens at `assign_issue`:**
-
-```rust
-// get_global_app_count returns 0 — key absent
-let app_count = storage::get_global_app_count(&env, &contributor); // → 0
-let new_app_count = app_count.saturating_sub(1); // → 0  (safe, no underflow)
-if new_app_count == 0 {
-    storage::remove_global_app_count(&env, &contributor); // no-op remove — safe
-}
-```
-
-**Conclusion:** Safe. `saturating_sub` and no-op removal on a missing key prevent a panic.
-
----
-
-### Scenario C — Application expires between `apply_for_issue` and `assign_issue`
-
-**Setup:** Contributor applies at ledger L. The maintainer does not assign until ledger L + 18 000 (after TTL = 17 280 has elapsed).
-
-**What happens:**
-
-- `has_app_entry` returns `false` (entry expired).
-- `assign_issue` panics with `ApplicationNotFound` (error 9).
-
-**Recovery:** The contributor must re-apply in the new Wave. The maintainer retries `assign_issue` after re-application.
-
----
-
-### How `CounterInconsistency` (error 13) Can Arise
-
-Error 13 is raised by `revoke_assignment` when an assignment sentinel exists (`has_assignment` returns `true`) but the org assignment counter is `0`. This indicates the counter and sentinel are out of sync.
-
-**Root causes:**
-
-1. **Manual counter zeroing in a migration script** — a script sets `("o_asgn", C, O)` to `0` without also removing the `("asgn", O, I, C)` sentinels.
-2. **Incomplete rollback** — a partial rollback resets counters but leaves assignment sentinels in place.
-3. **Off-by-one in a custom migration** — a script iterates assignment entries and writes a counter that is lower than the true count of live sentinels.
-
-**Detection:**
-
-```bash
-# For each known (contributor, org_id) pair:
-stellar contract invoke \
-  --id "$CONTRACT_ID" --network testnet \
-  -- get_org_assignment_count \
-  --contributor "$CONTRIBUTOR" --org_id "$ORG_ID"
-# If output is 0 but you know an assignment exists, CounterInconsistency is present.
-
-# Programmatic detection via check_consistency() (admin-only read function):
-stellar contract invoke \
-  --id "$CONTRACT_ID" --network testnet \
-  -- check_consistency
-# Returns a list of (contributor, org_id) pairs with mismatched state.
-```
-
-Refer to `docs/runbooks/incident-response.md` for the full remediation playbook.
-
----
-
-## Key Collision Proof
-
-The current storage prefixes are distinct one-character `symbol_short!` values:
+All ten prefixes are distinct `symbol_short!` values:
 
 | # | Prefix | Rust literal |
 |---|---|---|
-| 1 | `g` | `symbol_short!("g")` |
-| 2 | `a` | `symbol_short!("a")` |
-| 3 | `d` | `symbol_short!("d")` |
-| 4 | `m` | `symbol_short!("m")` |
-| 5 | `o` | `symbol_short!("o")` |
-| 6 | `s` | `symbol_short!("s")` |
-| 7 | `v` | `symbol_short!("v")` |
-| 8 | `t` | `symbol_short!("t")` |
-| 9 | `u` | `symbol_short!("u")` |
-| 10 | `p` | `symbol_short!("p")` |
-| 11 | `w` | `symbol_short!("w")` |
-| 12 | `c` | `symbol_short!("c")` |
-| 13 | `r` | `symbol_short!("r")` |
-| 14 | `n` | `symbol_short!("n")` |
-
-The legacy `o_asgn` prefix remains only in the v1 migration reader and is not used for current writes.
-
-### Formal Argument
-
-**Claim:** No two distinct logical storage records can produce the same Soroban storage key.
-
-**Proof:**
-
-Soroban serialises every storage key as a `ScVal`. Tuple keys become `ScVal::Vec([elem₀, …])`. The scalar admin key is `ScVal::Symbol("admin")`. Two keys `K₁` and `K₂` collide iff their full `ScVal` byte representations are identical.
-
-*Cross-pattern collision is impossible* because every key begins with a unique prefix byte sequence. A `ScVal::Vec` whose first element is `symbol_short!("x")` cannot equal one whose first element is `symbol_short!("y")` when `"x" ≠ "y"`. A `ScVal::Vec` cannot equal `ScVal::Symbol` because the XDR discriminant byte differs.
-
-Exhaustive check of all C(8, 2) = **28 pairs**:
-
-| Pair | Why no collision |
-|------|-----------------|
-| 1 vs 2 | `"g_apps"` ≠ `"app"` |
-| 1 vs 3 | `"g_apps"` ≠ `"app_idx"` |
-| 1 vs 4 | Vec ≠ Symbol (different `ScVal` variant) |
-| 1 vs 5 | `"g_apps"` ≠ `"maint"` |
-| 1 vs 6 | `"g_apps"` ≠ `"o_asgn"` |
-| 1 vs 7 | `"g_apps"` ≠ `"asgn"` |
-| 1 vs 8 | `"g_apps"` ≠ `"o_cap"` |
-| 2 vs 3 | `"app"` ≠ `"app_idx"` |
-| 2 vs 4 | Vec ≠ Symbol |
-| 2 vs 5 | `"app"` ≠ `"maint"` |
-| 2 vs 6 | `"app"` ≠ `"o_asgn"` |
-| 2 vs 7 | `"app"` ≠ `"asgn"` |
-| 2 vs 8 | `"app"` ≠ `"o_cap"` |
-| 3 vs 4 | Vec ≠ Symbol |
-| 3 vs 5 | `"app_idx"` ≠ `"maint"` |
-| 3 vs 6 | `"app_idx"` ≠ `"o_asgn"` |
-| 3 vs 7 | `"app_idx"` ≠ `"asgn"` |
-| 3 vs 8 | `"app_idx"` ≠ `"o_cap"` |
-| 4 vs 5 | Symbol ≠ Vec |
-| 4 vs 6 | Symbol ≠ Vec |
-| 4 vs 7 | Symbol ≠ Vec |
-| 4 vs 8 | Symbol ≠ Vec |
-| 5 vs 6 | `"maint"` ≠ `"o_asgn"` |
-| 5 vs 7 | `"maint"` ≠ `"asgn"` |
-| 5 vs 8 | `"maint"` ≠ `"o_cap"` |
-| 6 vs 7 | `"o_asgn"` ≠ `"asgn"` |
-| 6 vs 8 | `"o_asgn"` ≠ `"o_cap"` |
-| 7 vs 8 | `"asgn"` ≠ `"o_cap"` |
-
-*Within-pattern collision is impossible* because the remaining tuple fields uniquely identify the logical record. `Address` values are validated by the host via `require_auth`, preventing impersonation. Distinct logical records within the same category differ in at least one of `(contributor, org_id, issue_id)`. ∎
-
----
-
-## Storage Migration Playbook
-
-This playbook covers how to safely evolve the storage schema in future contract upgrades.
-
-### Principles
-
-1. **No automatic migration.** Soroban does not run migration hooks on upgrade. Data reshaping must happen via an explicit on-chain migration transaction after the new WASM is deployed.
-2. **Additive changes are safe.** New key prefixes are simply absent from existing state; `unwrap_or` defaults handle them transparently.
-3. **Breaking changes require a migration transaction.** Renaming a prefix, changing a value type, or removing a key that existing logic reads requires an explicit migration call.
-4. **Dry-run first.** Always run the upgrade dry-run CI step (see `docs/runbooks/contract-upgrade.md`) before deploying to testnet or mainnet.
-
----
-
-### Playbook A — Additive change (new key prefix)
-
-**Example:** Adding `("o_cap", org_id)` (key #7, deployed in v0.2).
-
-**Steps:**
-
-1. Add the new key helper and read/write functions to `src/storage.rs`.
-2. Guard the read path with `unwrap_or(<default>)` so existing state without the new key returns a safe default.
-3. Update `src/lib.rs` to call the new storage helper.
-4. Deploy the new WASM — no migration transaction needed.
-5. The new key is written on the first `set_org_cap` call. Until then callers receive the default.
-
-**Verification:**
-```bash
-stellar contract invoke \
-  --id "$CONTRACT_ID" --network testnet \
-  -- get_org_cap --org_id my_org
-# Expected: "4"  (default, no key written yet)
-```
-
----
-
-### Playbook B — Key prefix rename (breaking change)
-
-**Example:** Renaming `("o_asgn", contributor, org_id)` to `("oa2", contributor, org_id)`.
-
-**Steps:**
-
-1. In the new WASM keep **both** the old read helper (reads `"o_asgn"`) and the new read helper (reads `"oa2"`) during the migration window.
-2. Write a `migrate_asgn_counts(admin, pairs: Vec<(Address, Symbol)>)` contract function that:
-   - Reads each count from the old key.
-   - Writes it to the new key.
-   - Removes the old key.
-3. Deploy the new WASM.
-4. Call `migrate_asgn_counts` with the full list of affected `(contributor, org_id)` pairs.
-5. After confirming all pairs migrated, deploy a follow-up WASM that removes the old read helper.
-
-**Verification:**
-```bash
-# New key should match the old value
-stellar contract invoke --id "$CONTRACT_ID" --network testnet \
-  -- get_org_assignment_count \
-  --contributor "$CONTRIBUTOR" --org_id "$ORG_ID"
-
-# Old key helper (if still exposed) should return 0 — key removed
-stellar contract invoke --id "$CONTRACT_ID" --network testnet \
-  -- get_org_assignment_count_v1 \
-  --contributor "$CONTRIBUTOR" --org_id "$ORG_ID"
-# Expected: "0"
-```
-
----
-
-### Playbook C — Value type change (breaking change)
-
-**Example:** Changing assignment counts from `u32` to `u64`.
-
-**Steps:**
-
-1. Introduce a new prefix `"o_asgn2"` for the `u64` values.
-2. Write a `migrate_counts_u64(admin, pairs: Vec<(Address, Symbol)>)` function that reads each `u32` count, writes it as `u64` under the new prefix, and removes the old key.
-3. Deploy, run migration, verify.
-4. In a subsequent WASM rename `"o_asgn2"` back to `"o_asgn"` (another Playbook B migration).
-
-> **Warning:** Never change the value type in-place without a key rename. Soroban will attempt to deserialise old bytes with the new type, which silently produces garbage or panics.
-
----
-
-### Playbook D — Key removal
-
-**Example:** Removing legacy `("maint", …)` entries superseded by a new role system.
-
-**Steps:**
-
-1. In the transition WASM, read from both old and new keys during a grace period.
-2. Write a `cleanup_legacy_maint(admin, entries: Vec<(Address, Symbol)>)` function that removes old keys.
-3. After confirming cleanup is complete, ship a final WASM that reads only the new keys.
-
----
-
-## Storage Budget Analysis
-
-This section estimates the ledger entry storage cost for WorkloadGovernor state in **stroops** (1 XLM = 10 000 000 stroops).
-
-### Soroban Storage Fee Model (Protocol 21+)
-
-Soroban charges **rent** for persistent and temporary storage based on:
-
-- **Entry size in bytes** (XDR-encoded key + value).
-- **TTL** — longer TTL = higher upfront rent reservation at write time.
-- **Fee rates** — network parameters; approximate current values:
-  - Persistent: ~0.01 XLM per 1 KB per 1 M ledgers.
-  - Temporary: ~0.001 XLM per 1 KB per 1 M ledgers.
-
-### Estimated Entry Sizes
-
-| Key pattern | Key XDR (bytes) | Value XDR (bytes) | Total |
-|-------------|-----------------|-------------------|-------|
-| `("g_apps", Address)` | ~50 | 5 | ~55 |
-| `("app", Address, Symbol, u32)` | ~60 | 5 | ~65 |
-| `"admin"` | 12 | ~48 | ~60 |
-| `("maint", Address, Symbol)` | ~55 | 5 | ~60 |
-| `("o_asgn", Address, Symbol)` | ~55 | 5 | ~60 |
-| `("asgn", Symbol, u32, Address)` | ~58 | 5 | ~63 |
-| `("o_cap", Symbol)` | ~30 | 5 | ~35 |
-
-> Address XDR ≈ 36 bytes (32-byte public key + discriminant). Symbol up to 10 bytes. u32 = 4 bytes. Vec wrapper adds ~4 bytes per element.
-
-### Scenario: 1 org, 100 contributors per Wave
-
-Assume 100 contributors each submit 3 applications, 30 are assigned, 30 complete.
-
-| Entry type | Count | Approx size | Temp rent (1 Wave ≈ 17 280 ledgers) |
-|------------|-------|-------------|--------------------------------------|
-| Global app count | 100 | 5 500 B total | ~0.01 XLM |
-| App entry | 300 | 19 500 B total | ~0.03 XLM |
-| Org assignment count | 30 | 1 800 B total | ~0.03 XLM/year (persistent) |
-| Assignment entry | 30 | 1 890 B total | ~0.03 XLM/year (persistent) |
-
-**Estimated total per Wave:** ~0.04–0.10 XLM for temporary entries. Persistent entries accumulate slowly and are cleaned up when counts hit zero.
-
-### Worst-case: 1 org, 10 000 contributors at global cap
-
-| Entry type | Count | Estimated cost |
-|------------|-------|----------------|
-| Global app count | 10 000 | ~1 XLM/Wave |
-| App entry (15 each) | 150 000 | ~15 XLM/Wave |
-| Org assignment count | 10 000 | ~1 XLM/year |
-| Assignment entry | 40 000 | ~4 XLM/year |
-
-**Total worst-case:** ~16 XLM/Wave for temporary entries, ~5 XLM/year persistent rent at normal completion rates.
-
-### Recommendations
-
-- Call `complete_assignment` or `revoke_assignment` promptly to free persistent entries and recover rent.
-- Do not let the contract instance TTL lapse — bump it regularly or rely on the `bump_instance` call made on every state-changing transaction.
-- For orgs with > 5 000 contributors, raise `APP_TTL_LEDGERS` only if the Wave duration requires it — a longer TTL multiplies the temporary rent cost proportionally.
-- Monitor the `("o_cap", org_id)` key: each distinct org adds one persistent entry of ~35 bytes (negligible unless there are thousands of orgs).
-
----
-
-## Off-chain Redis Cache Architecture
-
-In addition to on-chain Soroban storage, WorkloadGovernor uses an off-chain Redis caching layer (`src/services/redis.ts`) to serve high-throughput read traffic, enforce transaction idempotency, and provide distributed synchronization across backend instances.
-
-### Key Namespaces and TTL Policies
-
-| Key Pattern | Description | TTL | Invalidation Trigger |
-|-------------|-------------|-----|----------------------|
-| `idemp:<key>` | Idempotency token storage preventing double execution | 86,400 s (24 h) | Natural TTL expiry |
-| `lock:<resource>` | Distributed Redlock mutex for critical sections | 30 s | Explicit release on operation completion |
-| `cache:org:<org_id>` | Cached organization metadata and active issue capacities | 300 s (5 min) | Contract events (`applied`, `assigned`, `completed`) |
-| `cache:contributor:<address>` | Cached global application count and active assignment list | 60 s (1 min) | Contract events (`applied`, `withdrawn`, `revoked`) |
-
-### Cache Invalidation Flow
-
-When state changes on-chain, Soroban contract events are ingested by the off-chain indexer service, which publishes cache eviction messages to purge stale entries:
-
-```mermaid
-flowchart LR
-    A["Soroban Smart Contract"] -->|"Emit Event"| B["Event Indexer Service"]
-    B -->|"Parse Event"| C["Redis Cache Service"]
-    C -->|"DEL cache:org:<org_id>"| D["Organization Cache"]
-    C -->|"DEL cache:contributor:<address>"| E["Contributor Cache"]
-```
-
-
-## Application Retention: Soft Delete and Archival (#1252)
-
-Withdrawn or expired applications are **soft-deleted**, not removed. Migration
-`7_add_soft_delete_and_archive.js` makes these changes:
-
-- It adds `applications.deleted_at` (set on soft delete) and `applications.archived_at`.
-- It adds a partial index `idx_applications_deleted_at` that covers only soft-deleted rows.
-- It creates `applications_archive`, which has the same columns as `applications`.
+| 1 | `g_apps` | `symbol_short!("g_apps")` |
+| 2 | `app` | `symbol_short!("app")` |
+| 3 | `admin` | `symbol_short!("admin")` |
+| 4 | `maint` | `symbol_short!("maint")` |
+| 5 | `o_asgn` | `symbol_short!("o_asgn")` |
+| 6 | `asgn` | `symbol_short!("asgn")` |
+| 7 | `g_cap` | `symbol_short!("g_cap")` |
+| 8 | `cap_prop` | `symbol_short!("cap_prop")` |
+| 9 | `ballot` | `symbol_short!("ballot")` |
+| 10 | `schema` | `symbol_short!("schema")` |
 
 **Live queries** add `deleted_at IS NULL`. That predicate is exported as
 `ACTIVE_APPLICATION_FILTER` from `backend/src/applicationRetention.ts`, and it is
 applied in the contributor, issue and org routes and in `issueService`.
 
-**Retention policy:** a nightly job (`runApplicationArchivalJob` in `backend/src/scheduler.ts`)
-runs at 03:30 UTC. It moves rows soft-deleted more than **90 days** ago into
-`applications_archive` and stamps each one with `archived_at`. It works in batches of 500
-using `FOR UPDATE SKIP LOCKED`, so live reads and writes on `applications` are never
-blocked. It stops after 200 batches per run and continues the next night if a backlog
-remains. Archived rows stay queryable for audits and historical analytics.
+Soroban serialises tuple keys as a sequence of `ScVal` elements. Two keys `K₁` and `K₂` can collide only if they serialise to the same byte sequence. Because every key begins with its prefix symbol, a necessary condition for collision is that two keys share the same prefix. All ten prefix strings are distinct. Within each category, the remaining fields uniquely identify the logical record, so no two distinct logical records within the same category can collide either. Therefore the ten key patterns are globally collision-free. ∎
 
 **Rollback:** the down migration removes the columns, the index and the archive table.
 It refuses to run while `applications_archive` still has rows, so archived history is

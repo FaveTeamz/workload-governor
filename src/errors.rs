@@ -6,51 +6,84 @@ use soroban_sdk::contracterror;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum ContractError {
-    AlreadyInitialized            = 1,
-    NotInitialized                = 2,
-    UnauthorizedAdmin             = 3,
-    UnauthorizedMaintainer        = 4,
-    UnauthorizedContributor       = 5,
+    /// `initialize` was called on a contract that has already been initialised.
+    /// Discriminant: `1`.
+    AlreadyInitialized = 1,
+
+    /// A state-changing function was called before `initialize` completed.
+    /// Discriminant: `2`.
+    NotInitialized = 2,
+
+    /// The provided admin address did not pass `require_auth`.
+    /// Discriminant: `3`.
+    UnauthorizedAdmin = 3,
+
+    /// The caller is not a registered maintainer for the requested organisation.
+    /// Discriminant: `4`.
+    UnauthorizedMaintainer = 4,
+
+    /// The contributor address did not pass `require_auth`.
+    /// Discriminant: `5`.
+    UnauthorizedContributor = 5,
+
+    /// The contributor has reached the active global pending-application cap.
+    /// Discriminant: `6`.
     GlobalApplicationLimitReached = 6,
-    OrgAssignmentLimitReached     = 7,
-    DuplicateApplication          = 8,
-    ApplicationNotFound           = 9,
-    AssignmentNotFound            = 10,
-    AlreadyAssigned               = 11,
 
-    // #602 — Storage migration
-    /// `migrate_v1_to_v2` was already called; migration cannot run twice.
-    MigrationAlreadyDone          = 12,
+    /// The contributor already holds [`storage::ORG_ASSIGNMENT_LIMIT`] (4) active assignments
+    /// in the target organisation.
+    /// Discriminant: `7`.
+    OrgAssignmentLimitReached = 7,
 
-    // #601 — issue_id validation
-    /// `issue_id` must be > 0 and < u32::MAX (GitHub IDs start at 1; u32::MAX is reserved).
-    InvalidIssueId                = 13,
+    /// An application for this `(contributor, org_id, issue_id)` triple already exists.
+    /// Discriminant: `8`.
+    DuplicateApplication = 8,
 
-    // #603 — Multi-sig admin
-    /// Threshold must be >= 1 and <= the number of signers.
-    InvalidThreshold              = 14,
+    /// No pending application was found for the given `(contributor, org_id, issue_id)` triple.
+    /// Discriminant: `9`.
+    ApplicationNotFound = 9,
 
-    // #600 — Governance proposals
-    /// No proposal exists with the given proposal_id.
-    ProposalNotFound              = 15,
-    /// Proposal TTL has elapsed; it can no longer be voted on or executed.
-    ProposalExpired               = 16,
-    /// Caller has already voted on this proposal.
-    AlreadyVoted                  = 17,
-    /// Fewer than 3 orgs have voted; quorum is not met.
-    QuorumNotMet                  = 18,
-    /// Less than 50 % of votes are approvals; proposal is rejected.
-    InsufficientApproval          = 19,
+    /// No active assignment was found for the given `(org_id, issue_id, contributor)` triple.
+    /// Discriminant: `10`.
+    AssignmentNotFound = 10,
 
-    // #828 SC-003 — Admin nonce / replay protection
-    /// The provided expected_nonce does not match the current on-chain admin nonce.
-    /// This indicates a stale or replayed authorisation attempt.
-    StaleAdminNonce               = 20,
+    /// An active assignment already exists for this issue and contributor.
+    /// Discriminant: `11`.
+    AlreadyAssigned = 11,
 
-    /// Organization IDs must contain between 2 and 32 characters.
-    InvalidOrgId                  = 21,
+    /// A proposal identifier has already been used.
+    /// Discriminant: `12`.
+    CapProposalAlreadyExists = 12,
 
-    // #1007 — Application TTL configuration
-    /// Application TTL values must be nonzero, within the platform cap, and threshold <= target.
-    InvalidApplicationTtl         = 22,
+    /// The requested cap proposal does not exist.
+    /// Discriminant: `13`.
+    CapProposalNotFound = 13,
+
+    /// The voter has already voted on this proposal.
+    /// Discriminant: `14`.
+    AlreadyVoted = 14,
+
+    /// The current ledger is after the proposal's inclusive deadline.
+    /// Discriminant: `15`.
+    ProposalExpired = 15,
+
+    /// The proposal does not have more approval votes than rejection votes.
+    /// Discriminant: `16`.
+    ProposalNotApproved = 16,
+
+    /// The proposal has already been executed.
+    /// Discriminant: `17`.
+    CapProposalAlreadyExecuted = 17,
+
+    /// The global application cap must be greater than zero.
+    /// Discriminant: `18`.
+    InvalidGlobalApplicationCap = 18,
+
+    /// The proposal deadline is before the current ledger.
+    /// Discriminant: `19`.
+    InvalidProposalDeadline = 19,
+
+    /// The stored schema version is not the expected version for this migration.
+    /// Discriminant: `20`.
+    SchemaVersionMismatch = 20,
 }

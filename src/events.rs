@@ -130,8 +130,13 @@ pub(crate) fn emit_issue_assigned(
     org_id: &Symbol,
     issue_id: u32,
 ) {
-    let topics = (WG(), symbol_short!("assigned"), contributor.clone());
-    let data = (maintainer.clone(), org_id.clone(), issue_id);
+    let topics = (symbol_short!("assigned"), maintainer.clone());
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
     env.events().publish(topics, data);
 }
 
@@ -146,8 +151,13 @@ pub(crate) fn emit_assignment_completed(
     org_id: &Symbol,
     issue_id: u32,
 ) {
-    let topics = (WG(), symbol_short!("completed"), contributor.clone());
-    let data = (maintainer.clone(), org_id.clone(), issue_id);
+    let topics = (symbol_short!("completed"), maintainer.clone());
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
     env.events().publish(topics, data);
 }
 
@@ -162,93 +172,42 @@ pub(crate) fn emit_assignment_revoked(
     org_id: &Symbol,
     issue_id: u32,
 ) {
-    let topics = (WG(), symbol_short!("revoked"), contributor.clone());
-    let data = (maintainer.clone(), org_id.clone(), issue_id);
+    let topics = (symbol_short!("revoked"), maintainer.clone());
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
     env.events().publish(topics, data);
 }
 
-// ---------------------------------------------------------------------------
-// #602 — Migration event
-// ---------------------------------------------------------------------------
-
-/// Emitted by `migrate_v1_to_v2` upon successful completion.
-///
-/// topics: `(WG, symbol_short!("mig_done"), admin)`
-/// data:   `(entries_migrated: u32,)`
-pub(crate) fn emit_migration_completed(env: &Env, admin: &Address, entries_migrated: u32) {
-    let topics = (WG(), symbol_short!("mig_done"), admin.clone());
-    let data = (entries_migrated,);
-    env.events().publish(topics, data);
-}
-
-// ---------------------------------------------------------------------------
-// #603 — Multi-sig admin event
-// ---------------------------------------------------------------------------
-
-/// Emitted by `set_admin_threshold`.
-///
-/// topics: `(WG, symbol_short!("ms_set"), admin)`
-/// data:   `(threshold: u32, signer_count: u32)`
-pub(crate) fn emit_admin_threshold_set(env: &Env, admin: &Address, threshold: u32, signer_count: u32) {
-    let topics = (WG(), symbol_short!("ms_set"), admin.clone());
-    let data = (threshold, signer_count);
-    env.events().publish(topics, data);
-}
-
-// ---------------------------------------------------------------------------
-// #600 — Governance proposal events
-// ---------------------------------------------------------------------------
-
-/// Emitted by `propose_cap_change`.
-///
-/// topics: `(WG, symbol_short!("cap_prop"), proposer)`
-/// data:   `(proposal_id: u32, new_global_cap: u32)`
-pub(crate) fn emit_cap_proposed(
+pub(crate) fn emit_cap_proposal_created(
     env: &Env,
-    proposer: &Address,
+    admin: &Address,
     proposal_id: u32,
-    new_global_cap: u32,
+    new_cap: u32,
+    deadline_ledger: u32,
 ) {
-    let topics = (WG(), symbol_short!("cap_prop"), proposer.clone());
-    let data = (proposal_id, new_global_cap);
+    let topics = (symbol_short!("cap_prop"), admin.clone());
+    let data = (proposal_id, new_cap, deadline_ledger);
     env.events().publish(topics, data);
 }
 
-/// Emitted by `vote_cap_change`.
-///
-/// topics: `(WG, symbol_short!("cap_vote"), voter)`
-/// data:   `(proposal_id: u32, approve: bool)`
-pub(crate) fn emit_cap_voted(env: &Env, voter: &Address, proposal_id: u32, approve: bool) {
-    let topics = (WG(), symbol_short!("cap_vote"), voter.clone());
+pub(crate) fn emit_cap_vote(env: &Env, voter: &Address, proposal_id: u32, approve: bool) {
+    let topics = (symbol_short!("cap_vote"), voter.clone());
     let data = (proposal_id, approve);
     env.events().publish(topics, data);
 }
 
-/// Emitted by `execute_cap_change` upon successful execution.
-///
-/// topics: `(WG, symbol_short!("cap_exec"), executor)`
-/// data:   `(proposal_id: u32, new_global_cap: u32)`
-pub(crate) fn emit_cap_changed(
-    env: &Env,
-    executor: &Address,
-    proposal_id: u32,
-    new_global_cap: u32,
-) {
-    let topics = (WG(), symbol_short!("cap_exec"), executor.clone());
-    let data = (proposal_id, new_global_cap);
+pub(crate) fn emit_cap_proposal_executed(env: &Env, proposal_id: u32, new_cap: u32) {
+    let topics = (symbol_short!("cap_exec"), env.current_contract_address());
+    let data = (proposal_id, new_cap);
     env.events().publish(topics, data);
 }
 
-// ---------------------------------------------------------------------------
-// #828 SC-003 — Admin action nonce event
-// ---------------------------------------------------------------------------
-
-/// Emitted after every privileged admin operation to record the consumed nonce.
-///
-/// topics: `(WG, symbol_short!("adm_act"), admin)`
-/// data:   `(nonce: u32,)`
-pub(crate) fn emit_admin_action_executed(env: &Env, admin: &Address, nonce: u32) {
-    let topics = (WG(), symbol_short!("adm_act"), admin.clone());
-    let data = (nonce,);
+pub(crate) fn emit_schema_migrated(env: &Env, admin: &Address) {
+    let topics = (symbol_short!("sch_mig"), admin.clone());
+    let data = (1u32, 2u32);
     env.events().publish(topics, data);
 }

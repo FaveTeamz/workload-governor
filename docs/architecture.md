@@ -91,9 +91,9 @@ component, its responsibility, and how the components interact.
 ### WorkloadGovernor Smart Contract
 
 - Rust Soroban contract compiled to WASM (~32 KB optimised).
-- Enforces the two fairness caps (global: 15 pending applications;
-  per-org: 4 active assignments).
-- Manages all six storage keys across Temporary and Persistent tiers.
+- Enforces the fairness caps (global: 15 pending applications by default,
+  adjustable by on-chain vote; per-org: 4 active assignments).
+- Manages ten storage keys across Temporary and Persistent tiers.
 - Emits contract events on state changes for indexing.
 
 **Tech:** Rust, soroban-sdk 22.0.0, wasm32v1-none target.

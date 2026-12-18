@@ -1534,6 +1534,30 @@ Contract-level errors are surfaced in the `400` response body as the `error` str
 
 ---
 
+### Soroban cap-governance contract API
+
+The Soroban contract exposes `propose_global_application_cap(admin, proposal_id, new_cap, deadline_ledger)`, `vote_on_cap_proposal(voter, proposal_id, approve)`, and `execute_cap_proposal(proposal_id)`. Proposal creation is admin-authorized; each authenticated address can cast one yes/no ballot; execution is permissionless once yes votes outnumber no votes. A successful execution returns the new cap.
+
+The deadline is inclusive and ledger-based: both voting and execution accept calls at `deadline_ledger`, and reject calls starting at `deadline_ledger + 1`. An expired call does not change vote tallies, the configured cap, or emitted contract events. Existing deployments without a stored cap continue to report the legacy value of 15 through `get_global_application_limit()`.
+
+The schema query `get_schema_version()` reads the persistent on-chain marker and reports v1 when the marker is absent. `migrate_v1_to_v2(admin)` records v2 for an eligible legacy deployment; querying the version does not write state or affect migration eligibility.
+
+---
+
+### Event stream
+
+#### `GET /api/events`
+
+Opens a Server-Sent Events stream of events emitted by the configured Soroban contract. Each contract event includes a stable SSE `id` equal to its Soroban RPC paging token. Send the last received ID as the `Last-Event-ID` request header to replay missed events in order. The server bounds replay to 500 records; an expired cursor or a replay larger than that bound emits an `event: refresh` notification requiring the client to reload its full state. A subscriber that cannot drain writes is disconnected if more than 100 events accumulate. Heartbeats are SSE comments and do not have IDs.
+
+```text
+id: 12345-0
+event: contract
+data: {"id":"...","ledger":12345,"topics":["..."],"value":"..."}
+```
+
+---
+
 #### `POST /api/transactions/apply`
 
 Build a transaction to call `apply_for_issue` on the contract.

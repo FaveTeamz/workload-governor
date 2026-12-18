@@ -9,23 +9,7 @@ import contributorsRouter from './routes/contributors';
 import adminRouter from './routes/admin';
 import apiKeysRouter from './routes/api-keys';
 import transactionsRouter from './routes/transactions';
-import webhooksRouter from './routes/webhooks';
-import adminWebhooksRouter from './routes/admin-webhooks';
 import eventsRouter from './routes/events';
-import leaderboardRouter from './routes/leaderboard';
-import auditRouter from './routes/auditRoutes';
-import auditVerificationRouter from './routes/audit';
-import xdrRouter from './routes/xdr';
-import verifyXdrRouter from './routes/verify-xdr';
-import orgsRouter from './routes/orgs';
-import createMaintainersRouter from './routes/maintainers';
-import { globalLimiter, walletLimiter } from './middleware/rate-limit';
-import { apiKeyAuth } from './middleware/api-key-auth';
-import { adminAuth } from './middleware/adminAuth';
-import { correlationIdMiddleware } from './logger';
-import { errorHandler } from './errors';
-import { setupSwagger } from './swagger';
-import { metricsHandler, metricsMiddleware } from './metrics';
 
 export interface AppOptions {
   /**
@@ -149,21 +133,9 @@ export function createApp(options: AppOptions = {}): express.Application {
   // Routes
   app.use('/api/issues', issuesRouter);
   app.use('/api/contributors', contributorsRouter);
-  app.use('/api/v1/contributors', contributorsRouter);
-  app.use('/api/admin', adminAuth, adminRouter);
-  app.use('/api/api-keys', apiKeysRouter);
-  app.use('/api/transactions', walletLimiter, transactionsRouter);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/transactions', transactionsRouter);
   app.use('/api/events', eventsRouter);
-  app.use('/api/verify-xdr', xdrRouter);
-  app.use('/verify-xdr', verifyXdrRouter);
-  app.use('/api/v1/leaderboard', leaderboardRouter);
-  app.use('/api/v1/audit', auditRouter);
-  app.use('/api/v1/audit', auditVerificationRouter);
-  app.use('/webhooks', webhooksRouter);
-  app.use('/', orgsRouter);
-  app.use('/', createMaintainersRouter());
-
-  app.use(errorHandler);
 
   return app;
 }

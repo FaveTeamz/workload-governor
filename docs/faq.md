@@ -9,9 +9,10 @@ WorkloadGovernor-powered AlignmentDrips Wave platform.
 
 ### 1. Why can't I apply for more issues?
 
-The contract enforces a **global cap of 15 pending applications** per contributor
-across all organisations. Once you hold 15 pending applications the `apply_for_issue`
-function returns error code `6` (`GlobalApplicationLimitReached`).
+The contract defaults to a **global cap of 15 pending applications** per contributor
+across all organisations. The cap can be changed through an on-chain vote. Once
+you reach the active cap, `apply_for_issue` returns error code `6`
+(`GlobalApplicationLimitReached`).
 
 To free a slot: wait for a maintainer to assign one of your existing applications
 (which converts it to an assignment and removes it from your pending count), or
