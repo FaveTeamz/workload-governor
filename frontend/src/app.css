@@ -4,17 +4,6 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --color-bg: #0f1117;
-  --color-surface: #1c1f2b;
-  --color-border: #2e3347;
-  --color-primary: #6c8eff;
-  --color-primary-dark: #4a6de0;
-  --color-complete: #22c55e;
-  --color-revoke: #dc2626;   /* AA-compliant: #dc2626 on dark bg = 5.4:1 (was #ef4444 = 4.3:1 ❌) */
-  --color-text: #e2e8f0;
-  --color-muted: #a8b5c8;   /* raised from #94a3b8: 4.4:1 ❌ on surface → 5.6:1 ✅ */
-  --color-focus: #facc15;
-  --radius: 6px;
   font-family: system-ui, sans-serif;
   color: var(--color-text);
   background: var(--color-bg);
@@ -169,29 +158,32 @@ a, button, input, select, textarea {
    NavBar drawer — mobile slide-in from left (issue #555)
    ============================================================ */
 
-/* Drawer: always in the DOM, offscreen by default */
-.navbar__drawer {
-  position: fixed;
-  left: 0;
-  top: 0;
-  height: 100vh;
-  width: 280px;
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
-  z-index: 200;
-  transform: translateX(-100%);
-  transition: transform 0.3s ease, visibility 0.3s ease;
-  visibility: hidden;
-  display: none; /* hidden on desktop; shown via media query below */
-  flex-direction: column;
-  padding: 24px 16px;
-  gap: 12px;
-  overflow-y: auto;
-}
+/* Drawer on mobile: offscreen by default, slide in when open */
+@media (max-width: 767px) {
+  .navbar__drawer {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    width: 280px;
+    background: var(--color-surface);
+    border-right: 1px solid var(--color-border);
+    z-index: 1200;
+    transform: translateX(-100%);
+    transition: transform 0.3s ease, visibility 0.3s ease;
+    visibility: hidden;
+    display: none;
+    flex-direction: column;
+    padding: 24px 16px;
+    gap: 12px;
+    overflow-y: auto;
+  }
 
-.navbar__drawer--open {
-  transform: translateX(0);
-  visibility: visible;
+  .navbar__drawer--open {
+    transform: translateX(0);
+    visibility: visible;
+    display: flex !important;
+  }
 }
 
 /* Backdrop behind the drawer */
@@ -199,7 +191,7 @@ a, button, input, select, textarea {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
-  z-index: 199;
+  z-index: 1150;
   display: none; /* hidden on desktop; shown via media query below */
 }
 
@@ -207,8 +199,9 @@ a, button, input, select, textarea {
   /* Show hamburger on mobile */
   .navbar__hamburger { display: flex; }
 
-  /* Hide the inline desktop menu on mobile */
-  .navbar__menu { display: none !important; }
+  /* Hide the inline desktop menu on mobile when closed */
+  .navbar__menu:not(.navbar__menu--open) { display: none !important; }
+  .navbar__menu--open { display: flex !important; z-index: 1200; }
 
   /* Show drawer and backdrop on mobile */
   .navbar__drawer { display: flex; }
@@ -296,15 +289,15 @@ a, button, input, select, textarea {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 /* btn-sm keeps compact visual padding but padding + min-height = 44px */
 .btn-sm { padding: 0 12px; font-size: 0.8125rem; min-height: 44px; }
-.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-primary { background: var(--color-primary); color: var(--color-text-on-fill); }
 .btn-primary:hover:not(:disabled) { background: var(--color-primary-dark); }
 .btn-secondary { background: transparent; color: var(--color-primary); border: 1.5px solid var(--color-primary); }
-.btn-secondary:hover:not(:disabled) { background: var(--color-primary); color: #fff; }
+.btn-secondary:hover:not(:disabled) { background: var(--color-primary); color: var(--color-text-on-fill); }
 .btn-ghost { background: transparent; color: var(--color-muted); }
 .btn-ghost:hover:not(:disabled) { color: var(--color-text); }
-.btn-complete { background: var(--color-complete); color: #fff; }
+.btn-complete { background: var(--color-complete); color: var(--color-text-on-fill); }
 .btn-complete:hover:not(:disabled) { opacity: .85; }
-.btn-revoke { background: var(--color-revoke); color: #fff; }
+.btn-revoke { background: var(--color-revoke); color: var(--color-text-on-fill); }
 .btn-revoke:hover:not(:disabled) { opacity: .85; }
 .get-started { margin-left: auto; }
 
@@ -1864,6 +1857,8 @@ a, button, input, select, textarea {
 .eb-panel__retry { flex-shrink: 0; align-self: center; }
 
 .eb-details--panel { width: 100%; flex-basis: 100%; }
+
+/* ============================================================
    Badge — design system
    ============================================================ */
 .badge {
@@ -2006,7 +2001,8 @@ a, button, input, select, textarea {
 }
 .gauge__pct   { font-size: 1.1em; font-weight: 700; }
 .gauge__value { font-size: .75em; }
-.gauge__label { font-size: var(--text-xs, .75rem); color: var(--color-muted); text-align: center; }
+.gauge__label { font-size: var(--text-xs, .75rem); color: var(--color-gauge-text); text-align: center; }
+.gauge__count { color: var(--color-gauge-text); }
 
 /* ============================================================
    MaintainerPage
@@ -2281,6 +2277,13 @@ a, button, input, select, textarea {
   object-fit: cover;
 }
 .org-selector__avatar--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+}
+
+/* ============================================================
    ErrorRecovery — contract-aware error messages (closes #326)
    Uses --er-accent CSS variable injected by the component.
    ============================================================ */
@@ -2506,6 +2509,33 @@ a, button, input, select, textarea {
   color: var(--color-complete);
   font-size: 0.85rem;
   flex-shrink: 0;
+}
+
+/* Org bookmarks (#1264) */
+.org-selector__group-label {
+  padding: 6px 12px 2px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.org-selector__bookmark {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  padding: 0 4px;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.org-selector__bookmark--on,
+.org-selector__bookmark:hover {
+  color: var(--color-warning, #d97706);
 }
 
 .org-selector__no-results {

@@ -19,6 +19,11 @@ import pool from "./db.js";
 import logger from "./logger.js";
 import { extendApplicationTtlBatch, type ApplicationRef } from "./soroban.js";
 import { runFullSync } from "./github.js";
+import {
+  contractMinApplicationRemainingLedgers,
+  contractApplicationTtlExtensionsTotal,
+} from "./tracing.js";
+import { archiveStaleApplications } from "./applicationRetention.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -124,6 +129,25 @@ export async function runTtlExtensionJob(): Promise<void> {
     // Success: reset consecutive failure counter
     consecutiveTtlExtensionFailures = 0;
 
+    // Inspect pending applications to determine and export lowest remaining ledger TTL
+    try {
+      const ttlStatsResult = await pool.query<{ min_remaining_seconds: number | null }>(
+        /* sql */ `
+        SELECT EXTRACT(EPOCH FROM (MIN(ttl_expires_at) - NOW())) AS min_remaining_seconds
+        FROM   active_applications
+        WHERE  status = 'pending'
+        `,
+      );
+      const minSeconds = ttlStatsResult.rows[0]?.min_remaining_seconds;
+      if (minSeconds !== null && minSeconds !== undefined) {
+        const remainingLedgers = Math.max(0, Math.floor(minSeconds * LEDGERS_PER_SECOND));
+        contractMinApplicationRemainingLedgers.set(remainingLedgers);
+        logger.debug({ minRemainingLedgers: remainingLedgers }, "Updated contract_min_application_remaining_ledgers");
+      }
+    } catch (metricErr) {
+      logger.warn({ err: metricErr }, "Failed to calculate lowest remaining application TTL gauge");
+    }
+
     if (applications.length === 0) {
       logger.info("TTL extension job: no expiring applications found");
       return;
@@ -140,6 +164,7 @@ export async function runTtlExtensionJob(): Promise<void> {
       try {
         await extendApplicationTtlBatch(batch);
         extendedCount += batch.length;
+        contractApplicationTtlExtensionsTotal.inc(batch.length);
         logger.debug(
           { batchIndex: i + 1, batchTotal: batches.length, batchSize: batch.length },
           "TTL batch submitted",
@@ -212,6 +237,26 @@ export async function runGitHubSyncJob(): Promise<void> {
         "GitHub sync job: ALERT - max consecutive failures reached"
       );
     }
+  }
+}
+
+// ─── Application archival (issue #1252) ──────────────────────────────────────
+
+/**
+ * Moves applications soft-deleted more than 90 days ago into
+ * applications_archive. Runs in short batches with SKIP LOCKED, so live
+ * queries on `applications` are never blocked.
+ */
+export async function runApplicationArchivalJob(): Promise<void> {
+  const start = Date.now();
+  try {
+    const { archived, batches, complete } = await archiveStaleApplications(pool);
+    logger.info(
+      { archived, batches, complete, durationMs: Date.now() - start },
+      complete ? "Application archival job complete" : "Application archival job paused (backlog remains)",
+    );
+  } catch (err) {
+    logger.error({ err, durationMs: Date.now() - start }, "Application archival job failed");
   }
 }
 
@@ -354,6 +399,7 @@ export interface SchedulerHandle {
  * Schedules:
  *   - TTL extension:  every 6 hours  (cron: "0 *\/6 * * *")
  *   - GitHub sync:    every 15 min   (cron: "0,15,30,45 * * * *")
+ *   - Archival:       daily 03:30    (cron: "30 3 * * *")
  */
 export function startScheduler(): SchedulerHandle {
   // Run TTL extension immediately on start so we don't wait 6 h on first boot
@@ -386,8 +432,19 @@ export function startScheduler(): SchedulerHandle {
     { timezone: "UTC" },
   );
 
+  // Off-peak daily sweep of soft-deleted applications (#1252)
+  const archivalTask = cron.schedule(
+    "30 3 * * *",
+    () => {
+      runApplicationArchivalJob().catch((err) =>
+        logger.error({ err }, "Scheduled application archival job failed"),
+      );
+    },
+    { timezone: "UTC" },
+  );
+
   logger.info(
-    { ttl: "every 6 hours", githubSync: "every 15 minutes" },
+    { ttl: "every 6 hours", githubSync: "every 15 minutes", archival: "daily 03:30 UTC" },
     "Scheduler started",
   );
 
@@ -395,6 +452,7 @@ export function startScheduler(): SchedulerHandle {
     stop() {
       ttlTask.stop();
       syncTask.stop();
+      archivalTask.stop();
       logger.info("Scheduler stopped");
     },
   };

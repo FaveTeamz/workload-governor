@@ -19,6 +19,7 @@
  * If METRICS_TOKEN is set, requests must include "Authorization: Bearer <token>" header.
  */
 
+import { SorobanRpc } from "@stellar/stellar-sdk";
 import { register, Counter, Histogram, Gauge } from "prom-client";
 import type { Request, Response } from "express";
 import { logger } from "./logger";
@@ -62,11 +63,43 @@ export const rpcCallDurationSeconds = new Histogram({
 
 export const sorobanRpcDurationSeconds = new Histogram({
   name: "soroban_rpc_duration_seconds",
-  help: "Soroban RPC call duration in seconds",
-  labelNames: ["rpc_method", "status"],
-  buckets: DEFAULT_BUCKETS,
+  help: "Duration of Soroban RPC calls in seconds",
+  labelNames: ["method", "status", "endpoint"],
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
   registers: [register],
 });
+
+// Instrument the SDK transport so the labels reflect the JSON-RPC request
+// and actual HTTP response, including requests made by the event indexer.
+const rpcInterceptors = SorobanRpc?.AxiosClient?.interceptors;
+const rpcTimers = new WeakMap<object, ReturnType<typeof sorobanRpcDurationSeconds.startTimer>>();
+
+rpcInterceptors?.request.use((config) => {
+  const { data, url } = config;
+  if (data?.jsonrpc === "2.0" && typeof data.method === "string" && url && URL.canParse(url)) {
+    const endpoint = new URL(url).hostname;
+    const end = sorobanRpcDurationSeconds.startTimer({ method: data.method, endpoint });
+    rpcTimers.set(config, end);
+  }
+  return config;
+});
+
+rpcInterceptors?.response.use(
+  (response) => {
+    rpcTimers.get(response.config)?.({
+      status: response.data?.error != null ? "error" : String(response.status),
+    });
+    return response;
+  },
+  (error: { config?: object; response?: { status: number } }) => {
+    if (error?.config) {
+      rpcTimers.get(error.config)?.({
+        status: error.response ? String(error.response.status) : "error",
+      });
+    }
+    throw error;
+  },
+);
 
 export const cacheHitsTotal = new Counter({
   name: "cache_hits_total",
@@ -146,6 +179,25 @@ export const sorobanMinApplicationTtlLedgers = new Gauge({
   registers: [register],
 });
 
+export const indexerEventsProcessed = new Counter({
+  name: "indexer_events_processed_total",
+  help: "Contract events newly persisted by the indexer",
+  labelNames: ["event_type"],
+  registers: [register],
+});
+
+export const contractMinApplicationRemainingLedgers = new Gauge({
+  name: "contract_min_application_remaining_ledgers",
+  help: "Minimum remaining TTL across all active pending applications",
+  registers: [register],
+});
+
+export const contractApplicationTtlExtensionsTotal = new Counter({
+  name: "contract_application_ttl_extensions_total",
+  help: "Total successful TTL extensions executed",
+  registers: [register],
+});
+
 export const indexerLastProcessedLedger = new Gauge({
   name: "indexer_last_processed_ledger",
   help: "Last ledger committed by the event indexer",
@@ -155,6 +207,21 @@ export const indexerLastProcessedLedger = new Gauge({
 export const indexerLedgerLag = new Gauge({
   name: "indexer_ledger_lag",
   help: "Number of ledgers between the latest and last processed ledger",
+  registers: [register],
+});
+
+export const githubWebhooksReceivedTotal = new Counter({
+  name: "github_webhooks_received_total",
+  help: "Total incoming GitHub webhooks received",
+  labelNames: ["event_type", "status"],
+  registers: [register],
+});
+
+export const githubWebhookProcessingDurationSeconds = new Histogram({
+  name: "github_webhook_processing_duration_seconds",
+  help: "Duration of GitHub webhook processing in seconds",
+  labelNames: ["event_type", "status"],
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
   registers: [register],
 });
 // ─── Middleware ───────────────────────────────────────────────────────────────
@@ -168,26 +235,13 @@ export const indexerLedgerLag = new Gauge({
 export function metricsMiddleware() {
   return (req: Request, res: Response, next: () => void) => {
     const start = Date.now();
-    const originalSend = res.send;
-
-    // Override res.send to capture status code when response is sent
-    res.send = function (data: any) {
-      const durationSecs = (Date.now() - start) / 1000;
-      const status = res.statusCode;
-      const method = req.method;
-      // Normalize path to avoid cardinality explosion (remove IDs, etc.)
-      const path = normalizePath(req.path);
-
-      httpRequestsTotal.labels(method, path, String(status)).inc();
-      httpRequestDurationSeconds.labels(method, path, String(status)).observe(durationSecs);
-
-      logger.debug(
-        { method, path, status, durationMs: Date.now() - start },
-        "HTTP request completed",
-      );
-
-      return originalSend.call(this, data);
-    };
+    res.once("finish", () => {
+      const duration = (Date.now() - start) / 1000;
+      const path = typeof req.route?.path === "string" ? req.route.path : "unmatched";
+      const labels = { method: req.method, path, status: String(res.statusCode) };
+      httpRequestsTotal.inc(labels);
+      httpRequestDurationSeconds.observe(labels, duration);
+    });
 
     next();
   };
@@ -223,28 +277,6 @@ export async function metricsHandler(req: Request, res: Response): Promise<void>
     logger.error({ error: err instanceof Error ? err.message : String(err) }, "Failed to generate metrics");
     res.status(500).json({ error: "Failed to generate metrics" });
   }
-}
-
-// ─── Utilities ────────────────────────────────────────────────────────────────
-
-/**
- * Normalize request path to avoid cardinality explosion.
- * Replaces numeric IDs and UUIDs with placeholders.
- * 
- * Examples:
- *   /api/users/123 → /api/users/:id
- *   /api/issues/abc-def-123 → /api/issues/:id
- *   /api/metrics → /api/metrics (unchanged)
- */
-function normalizePath(path: string): string {
-  // Replace numeric IDs
-  let normalized = path.replace(/\/\d+(?=\/|$)/g, "/:id");
-  // Replace UUIDs (simplified pattern)
-  normalized = normalized.replace(
-    /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi,
-    "/:id",
-  );
-  return normalized;
 }
 
 export default {

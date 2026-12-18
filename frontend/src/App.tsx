@@ -1,15 +1,18 @@
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { OnboardingWizard, GetStartedButton } from "./components/OnboardingWizard";
 import { MaintainerPanel } from "./components/MaintainerPanel";
 import type { Application, Assignment } from "./components/MaintainerPanel";
+import { ContributorActivity } from "./components/ContributorActivity";
 import { ActivityFeed } from "./components/ActivityFeed";
 import { ActivityPage } from "./components/ActivityPage";
 import { IssueCard } from "./components/IssueCard";
 import type { IssueStatus } from "./components/IssueCard";
 import { ToastContainer, useToast } from "./components/Toast";
 import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
-import { useWallet } from "./hooks/useWallet";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useWallet, WALLET_DISCONNECTED_MESSAGE } from "./hooks/useWallet";
 import { useKeyboardShortcuts, type ShortcutHandler } from "./hooks/useKeyboardShortcuts";
 import "./app.css";
 
@@ -53,6 +56,13 @@ export default function App() {
   const [assignments, setAssignments] = useState(DEMO_ASGNS);
   const [issues, setIssues] = useState<DemoIssue[]>(INITIAL_ISSUES);
   const { toasts, add: addToast, remove: removeToast } = useToast();
+  const previousWallet = useRef(wallet.publicKey);
+  useEffect(() => {
+    if (previousWallet.current && !wallet.publicKey) {
+      addToast(WALLET_DISCONNECTED_MESSAGE, "info");
+    }
+    previousWallet.current = wallet.publicKey;
+  }, [wallet.publicKey, addToast]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   // Ref to the search/filter input so '/' can focus it
@@ -134,12 +144,15 @@ export default function App() {
       <NavBar
         walletAddress={wallet.publicKey}
         walletError={wallet.error}
+        connecting={wallet.connecting}
         networkMismatch={wallet.networkMismatch}
         onConnect={wallet.connect}
         onDisconnect={wallet.disconnect}
       />
 
       <main id="main-content" className="app-main" tabIndex={-1}>
+        {/* A crash in one view shows a per-view fallback and resets on navigation (#1265). */}
+        <ErrorBoundary variant="view" label={hash || "#/"} resetKey={hash}>
         {hash === "#/activity" ? (
           <ActivityPage />
         ) : (
@@ -148,6 +161,7 @@ export default function App() {
               <span className="app-logo" aria-hidden="true">⚙</span>
               <h1>WorkloadGovernor</h1>
               <GetStartedButton />
+              <ThemeToggle />
             </header>
 
             {/* Open issues — optimistic apply */}
@@ -175,9 +189,11 @@ export default function App() {
               onComplete={handleComplete}
               onRevoke={handleRevoke}
             />
+            {wallet.publicKey && <ContributorActivity key={wallet.publicKey} address={wallet.publicKey} />}
             <ActivityFeed apiBase="/api" network="testnet" />
           </>
         )}
+        </ErrorBoundary>
       </main>
 
       <OnboardingWizard />

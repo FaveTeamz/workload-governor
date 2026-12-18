@@ -13,20 +13,24 @@ permissions:
   security-events: write   # required to upload SARIF to GitHub Security tab
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   semgrep:
     name: Semgrep SAST scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     container:
       image: semgrep/semgrep
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      # ── Run Semgrep with project rule packs ────────────────────────────────
+      # ── Run Semgrep with project rules and rule packs ─────────────────────
+      # Project rules (.semgrep.yml) include hardcoded-stellar-secret-seed.
       # Rule packs:
       #   p/rust       — Rust memory safety, unsafe usage, injection patterns
       #   p/typescript — TS/JS injection, prototype pollution, XSS, etc.
