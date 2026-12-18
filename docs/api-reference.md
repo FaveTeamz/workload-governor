@@ -221,6 +221,14 @@ All transaction endpoints:
 
 ---
 
+### Soroban cap-governance contract API
+
+The Soroban contract exposes `propose_global_application_cap(admin, proposal_id, new_cap, deadline_ledger)`, `vote_on_cap_proposal(voter, proposal_id, approve)`, and `execute_cap_proposal(proposal_id)`. Proposal creation is admin-authorized; each authenticated address can cast one yes/no ballot; execution is permissionless once yes votes outnumber no votes. A successful execution returns the new cap.
+
+The deadline is inclusive and ledger-based: both voting and execution accept calls at `deadline_ledger`, and reject calls starting at `deadline_ledger + 1`. An expired call does not change vote tallies, the configured cap, or emitted contract events. Existing deployments without a stored cap continue to report the legacy value of 15 through `get_global_application_limit()`.
+
+---
+
 #### `POST /api/transactions/apply`
 
 Build a transaction to call `apply_for_issue` on the contract.

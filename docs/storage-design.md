@@ -1,6 +1,6 @@
 # Storage Design
 
-WorkloadGovernor uses three Soroban storage tiers and six distinct key prefixes to manage contract state.
+WorkloadGovernor uses three Soroban storage tiers and nine distinct key prefixes to manage contract state.
 
 ## Storage Tiers
 
@@ -22,7 +22,7 @@ WorkloadGovernor uses three Soroban storage tiers and six distinct key prefixes 
 | Value | `u32` |
 | TTL | `APP_TTL_LEDGERS` = 17 280 ledgers (~24 h) |
 
-**Purpose:** Tracks how many pending applications a contributor holds across all organisations. Capped at `GLOBAL_APP_LIMIT = 15`.
+**Purpose:** Tracks how many pending applications a contributor holds across all organisations. Capped at the active global cap, which defaults to `GLOBAL_APP_LIMIT = 15`.
 
 **Example key:**
 ```
@@ -136,6 +136,45 @@ When the count drops to zero the entry is removed. On every application submissi
 
 ---
 
+### 7 — Global Application Cap
+
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `Symbol` |
+| Prefix | `"g_cap"` |
+| Value | `u32` |
+
+**Purpose:** Stores the active global application cap after a governance proposal executes. If absent, reads fall back to the legacy value of 15, so existing contract deployments retain their behavior.
+
+---
+
+### 8 — Cap Proposal
+
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `(Symbol, u32)` |
+| Prefix | `"cap_prop"` |
+| Value | `CapProposal` |
+
+**Purpose:** Stores a proposed cap, its inclusive deadline ledger, yes/no tallies, and whether it has been executed.
+
+---
+
+### 9 — Cap Proposal Ballot
+
+| Field | Value |
+|---|---|
+| Tier | Persistent |
+| Key type | `(Symbol, u32, Address)` |
+| Prefix | `"ballot"` |
+| Value | `bool` (always `true`, presence sentinel) |
+
+**Purpose:** Prevents an address from voting more than once on a proposal.
+
+---
+
 ## TTL Semantics
 
 ### Why temporary storage for applications?
@@ -155,7 +194,7 @@ Assignments represent contractual obligations between a contributor and a mainta
 
 ## Collision-Free Guarantee
 
-All six prefixes are distinct `symbol_short!` values:
+All nine prefixes are distinct `symbol_short!` values:
 
 | # | Prefix | Rust literal |
 |---|---|---|
@@ -165,9 +204,12 @@ All six prefixes are distinct `symbol_short!` values:
 | 4 | `maint` | `symbol_short!("maint")` |
 | 5 | `o_asgn` | `symbol_short!("o_asgn")` |
 | 6 | `asgn` | `symbol_short!("asgn")` |
+| 7 | `g_cap` | `symbol_short!("g_cap")` |
+| 8 | `cap_prop` | `symbol_short!("cap_prop")` |
+| 9 | `ballot` | `symbol_short!("ballot")` |
 
 **Formal argument:**
 
-Soroban serialises tuple keys as a sequence of `ScVal` elements. Two keys `K₁` and `K₂` can collide only if they serialise to the same byte sequence. Because every key begins with its prefix symbol, a necessary condition for collision is that two keys share the same prefix. Since all six prefix strings (`"g_apps"`, `"app"`, `"admin"`, `"maint"`, `"o_asgn"`, `"asgn"`) are pairwise distinct string literals, no two keys from different categories share a prefix. Within each category, the remaining fields (address, org symbol, issue id) uniquely identify the logical record, so no two distinct logical records within the same category can collide either. Therefore the six key patterns are globally collision-free. ∎
+Soroban serialises tuple keys as a sequence of `ScVal` elements. Two keys `K₁` and `K₂` can collide only if they serialise to the same byte sequence. Because every key begins with its prefix symbol, a necessary condition for collision is that two keys share the same prefix. All nine prefix strings are distinct. Within each category, the remaining fields uniquely identify the logical record, so no two distinct logical records within the same category can collide either. Therefore the nine key patterns are globally collision-free. ∎
 
 Even if two payload shapes happened to overlap (e.g. a `Symbol` coincidentally equal to an `Address` encoding), the distinct prefix prevents the resulting `ScVal` sequences from being equal.

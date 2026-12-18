@@ -73,7 +73,12 @@ pub(crate) fn emit_issue_assigned(
     issue_id: u32,
 ) {
     let topics = (symbol_short!("assigned"), maintainer.clone());
-    let data = (maintainer.clone(), contributor.clone(), org_id.clone(), issue_id);
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
     env.events().publish(topics, data);
 }
 
@@ -89,7 +94,12 @@ pub(crate) fn emit_assignment_completed(
     issue_id: u32,
 ) {
     let topics = (symbol_short!("completed"), maintainer.clone());
-    let data = (maintainer.clone(), contributor.clone(), org_id.clone(), issue_id);
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
     env.events().publish(topics, data);
 }
 
@@ -105,6 +115,35 @@ pub(crate) fn emit_assignment_revoked(
     issue_id: u32,
 ) {
     let topics = (symbol_short!("revoked"), maintainer.clone());
-    let data = (maintainer.clone(), contributor.clone(), org_id.clone(), issue_id);
+    let data = (
+        maintainer.clone(),
+        contributor.clone(),
+        org_id.clone(),
+        issue_id,
+    );
+    env.events().publish(topics, data);
+}
+
+pub(crate) fn emit_cap_proposal_created(
+    env: &Env,
+    admin: &Address,
+    proposal_id: u32,
+    new_cap: u32,
+    deadline_ledger: u32,
+) {
+    let topics = (symbol_short!("cap_prop"), admin.clone());
+    let data = (proposal_id, new_cap, deadline_ledger);
+    env.events().publish(topics, data);
+}
+
+pub(crate) fn emit_cap_vote(env: &Env, voter: &Address, proposal_id: u32, approve: bool) {
+    let topics = (symbol_short!("cap_vote"), voter.clone());
+    let data = (proposal_id, approve);
+    env.events().publish(topics, data);
+}
+
+pub(crate) fn emit_cap_proposal_executed(env: &Env, proposal_id: u32, new_cap: u32) {
+    let topics = (symbol_short!("cap_exec"), env.current_contract_address());
+    let data = (proposal_id, new_cap);
     env.events().publish(topics, data);
 }

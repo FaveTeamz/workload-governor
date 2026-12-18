@@ -33,7 +33,7 @@ pub enum ContractError {
     /// Discriminant: `5`.
     UnauthorizedContributor = 5,
 
-    /// The contributor already holds [`storage::GLOBAL_APP_LIMIT`] (15) pending applications.
+    /// The contributor has reached the active global pending-application cap.
     /// Discriminant: `6`.
     GlobalApplicationLimitReached = 6,
 
@@ -57,4 +57,36 @@ pub enum ContractError {
     /// An active assignment already exists for this issue and contributor.
     /// Discriminant: `11`.
     AlreadyAssigned = 11,
+
+    /// A proposal identifier has already been used.
+    /// Discriminant: `12`.
+    CapProposalAlreadyExists = 12,
+
+    /// The requested cap proposal does not exist.
+    /// Discriminant: `13`.
+    CapProposalNotFound = 13,
+
+    /// The voter has already voted on this proposal.
+    /// Discriminant: `14`.
+    AlreadyVoted = 14,
+
+    /// The current ledger is after the proposal's inclusive deadline.
+    /// Discriminant: `15`.
+    ProposalExpired = 15,
+
+    /// The proposal does not have more approval votes than rejection votes.
+    /// Discriminant: `16`.
+    ProposalNotApproved = 16,
+
+    /// The proposal has already been executed.
+    /// Discriminant: `17`.
+    CapProposalAlreadyExecuted = 17,
+
+    /// The global application cap must be greater than zero.
+    /// Discriminant: `18`.
+    InvalidGlobalApplicationCap = 18,
+
+    /// The proposal deadline is before the current ledger.
+    /// Discriminant: `19`.
+    InvalidProposalDeadline = 19,
 }

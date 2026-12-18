@@ -21,12 +21,28 @@ mod test;
 #[cfg(test)]
 extern crate std;
 
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol};
+use soroban_sdk::{
+    contract, contractimpl, contracttype, panic_with_error, Address, BytesN, Env, Symbol,
+};
 
 use crate::errors::ContractError;
 
 #[contract]
 pub struct WorkloadGovernor;
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CapProposal {
+    pub new_cap: u32,
+    pub deadline_ledger: u32,
+    pub yes_votes: u32,
+    pub no_votes: u32,
+    pub executed: bool,
+}
+
+fn deadline_is_valid(current_ledger: u32, deadline_ledger: u32) -> bool {
+    current_ledger <= deadline_ledger
+}
 
 #[contractimpl]
 impl WorkloadGovernor {
@@ -64,6 +80,115 @@ impl WorkloadGovernor {
         storage::set_admin(&env, &admin);
         storage::bump_instance(&env);
         events::emit_initialized(&env, &admin);
+    }
+
+    /// Creates a proposal to change the global pending-application cap.
+    ///
+    /// The deadline ledger is inclusive: voting and execution are accepted through
+    /// that ledger and rejected starting with the following ledger.
+    pub fn propose_global_application_cap(
+        env: Env,
+        admin: Address,
+        proposal_id: u32,
+        new_cap: u32,
+        deadline_ledger: u32,
+    ) {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let stored_admin = storage::get_admin(&env).unwrap();
+        if admin != stored_admin {
+            panic_with_error!(env, ContractError::UnauthorizedAdmin);
+        }
+        admin.require_auth();
+        if new_cap == 0 {
+            panic_with_error!(env, ContractError::InvalidGlobalApplicationCap);
+        }
+        if !deadline_is_valid(env.ledger().sequence(), deadline_ledger) {
+            panic_with_error!(env, ContractError::InvalidProposalDeadline);
+        }
+        if storage::get_cap_proposal(&env, proposal_id).is_some() {
+            panic_with_error!(env, ContractError::CapProposalAlreadyExists);
+        }
+
+        storage::set_cap_proposal(
+            &env,
+            proposal_id,
+            &CapProposal {
+                new_cap,
+                deadline_ledger,
+                yes_votes: 0,
+                no_votes: 0,
+                executed: false,
+            },
+        );
+        storage::bump_instance(&env);
+        events::emit_cap_proposal_created(&env, &admin, proposal_id, new_cap, deadline_ledger);
+    }
+
+    /// Records one authenticated vote on a global application cap proposal.
+    ///
+    /// The deadline ledger is inclusive: a vote succeeds on that ledger and fails
+    /// from the next ledger onward. Each address may vote once per proposal.
+    pub fn vote_on_cap_proposal(env: Env, voter: Address, proposal_id: u32, approve: bool) {
+        voter.require_auth();
+        let mut proposal = storage::get_cap_proposal(&env, proposal_id)
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::CapProposalNotFound));
+        if !deadline_is_valid(env.ledger().sequence(), proposal.deadline_ledger) {
+            panic_with_error!(env, ContractError::ProposalExpired);
+        }
+        if proposal.executed {
+            panic_with_error!(env, ContractError::CapProposalAlreadyExecuted);
+        }
+        if storage::has_cap_ballot(&env, proposal_id, &voter) {
+            panic_with_error!(env, ContractError::AlreadyVoted);
+        }
+
+        if approve {
+            proposal.yes_votes += 1;
+        } else {
+            proposal.no_votes += 1;
+        }
+        storage::set_cap_ballot(&env, proposal_id, &voter);
+        storage::set_cap_proposal(&env, proposal_id, &proposal);
+        storage::bump_instance(&env);
+        events::emit_cap_vote(&env, &voter, proposal_id, approve);
+    }
+
+    /// Executes an approved cap proposal.
+    ///
+    /// Execution is permissionless and uses the same inclusive deadline as voting:
+    /// it is valid on `deadline_ledger` and rejected on `deadline_ledger + 1`.
+    /// Approval requires strictly more yes votes than no votes.
+    pub fn execute_cap_proposal(env: Env, proposal_id: u32) -> u32 {
+        let mut proposal = storage::get_cap_proposal(&env, proposal_id)
+            .unwrap_or_else(|| panic_with_error!(env, ContractError::CapProposalNotFound));
+        if !deadline_is_valid(env.ledger().sequence(), proposal.deadline_ledger) {
+            panic_with_error!(env, ContractError::ProposalExpired);
+        }
+        if proposal.executed {
+            panic_with_error!(env, ContractError::CapProposalAlreadyExecuted);
+        }
+        if proposal.yes_votes <= proposal.no_votes {
+            panic_with_error!(env, ContractError::ProposalNotApproved);
+        }
+
+        storage::set_global_app_cap(&env, proposal.new_cap);
+        proposal.executed = true;
+        storage::set_cap_proposal(&env, proposal_id, &proposal);
+        storage::bump_instance(&env);
+        events::emit_cap_proposal_executed(&env, proposal_id, proposal.new_cap);
+        proposal.new_cap
+    }
+
+    /// Returns the active global pending-application cap.
+    ///
+    /// Existing deployments without a stored cap report the original cap of 15.
+    pub fn get_global_application_limit(env: Env) -> u32 {
+        storage::get_global_app_cap(&env)
+    }
+
+    /// Returns a proposal and its vote tallies, or `None` when it does not exist.
+    pub fn get_cap_proposal(env: Env, proposal_id: u32) -> Option<CapProposal> {
+        storage::get_cap_proposal(&env, proposal_id)
     }
 
     /// Authorises a maintainer to manage issues within a specific organisation.
@@ -158,7 +283,7 @@ impl WorkloadGovernor {
         storage::require_initialized(&env, &ContractError::NotInitialized);
         contributor.require_auth();
         let count = storage::get_global_app_count(&env, &contributor);
-        if count >= storage::GLOBAL_APP_LIMIT {
+        if count >= storage::get_global_app_cap(&env) {
             panic_with_error!(env, ContractError::GlobalApplicationLimitReached);
         }
         if storage::has_app_entry(&env, &contributor, &org_id, issue_id) {
@@ -451,7 +576,7 @@ impl WorkloadGovernor {
     /// * `contributor` – Address to query.
     ///
     /// # Returns
-    /// A `u32` in the range `[0, GLOBAL_APP_LIMIT]` (currently `[0, 15]`).
+    /// A `u32` in the range `[0, get_global_application_limit()]`.
     ///
     /// # Examples
     /// ```text
@@ -556,19 +681,14 @@ impl WorkloadGovernor {
     ///
     /// # Returns
     /// Remaining capacity as a `u32` in `[0, ORG_ASSIGNMENT_LIMIT]`.
-    pub fn get_org_assignment_capacity(
-        env: Env,
-        contributor: Address,
-        org_id: Symbol,
-    ) -> u32 {
+    pub fn get_org_assignment_capacity(env: Env, contributor: Address, org_id: Symbol) -> u32 {
         let current = storage::get_org_assignment_count(&env, &contributor, &org_id);
         storage::ORG_ASSIGNMENT_LIMIT.saturating_sub(current)
     }
 
     /// Returns the number of additional global applications a contributor may submit.
     ///
-    /// Computed as `GLOBAL_APP_LIMIT - current_count`, floored at zero.
-    /// Returns `0` when the contributor has reached the cap of 15 pending applications.
+    /// Computed as `get_global_application_limit() - current_count`, floored at zero.
     ///
     /// # Who can call
     /// Anyone — read-only, no authentication required.
@@ -577,10 +697,10 @@ impl WorkloadGovernor {
     /// * `contributor` – Address to query.
     ///
     /// # Returns
-    /// Remaining capacity as a `u32` in `[0, GLOBAL_APP_LIMIT]`.
+    /// Remaining capacity as a `u32` in `[0, get_global_application_limit()]`.
     pub fn get_global_application_capacity(env: Env, contributor: Address) -> u32 {
         let current = storage::get_global_app_count(&env, &contributor);
-        storage::GLOBAL_APP_LIMIT.saturating_sub(current)
+        storage::get_global_app_cap(&env).saturating_sub(current)
     }
 
     /// Returns `true` if the contributor has reached their per-org assignment limit.
@@ -596,18 +716,14 @@ impl WorkloadGovernor {
     ///
     /// # Returns
     /// `true` if the contributor has 4 active assignments in `org_id`.
-    pub fn is_org_assignment_limit_reached(
-        env: Env,
-        contributor: Address,
-        org_id: Symbol,
-    ) -> bool {
+    pub fn is_org_assignment_limit_reached(env: Env, contributor: Address, org_id: Symbol) -> bool {
         let count = storage::get_org_assignment_count(&env, &contributor, &org_id);
         count >= storage::ORG_ASSIGNMENT_LIMIT
     }
 
     /// Returns `true` if the contributor has reached their global application limit.
     ///
-    /// Equivalent to checking `get_global_application_count >= 15`.
+    /// Equivalent to checking `get_global_application_count >= get_global_application_limit`.
     ///
     /// # Who can call
     /// Anyone — read-only, no authentication required.
@@ -616,10 +732,10 @@ impl WorkloadGovernor {
     /// * `contributor` – Address to query.
     ///
     /// # Returns
-    /// `true` if the contributor has 15 pending applications globally.
+    /// `true` if the contributor has reached the active global cap.
     pub fn is_global_application_limit_reached(env: Env, contributor: Address) -> bool {
         let count = storage::get_global_app_count(&env, &contributor);
-        count >= storage::GLOBAL_APP_LIMIT
+        count >= storage::get_global_app_cap(&env)
     }
 
     /// TEST-ONLY: directly seeds an assignment entry to make `AlreadyAssigned` reachable.
@@ -627,12 +743,7 @@ impl WorkloadGovernor {
     /// This bypasses the normal `assign_issue` flow so tests can verify error 11.
     /// Compiled only when the `testutils` feature is active.
     #[cfg(any(test, feature = "testutils"))]
-    pub fn seed_assignment(
-        env: Env,
-        contributor: Address,
-        org_id: Symbol,
-        issue_id: u32,
-    ) {
+    pub fn seed_assignment(env: Env, contributor: Address, org_id: Symbol, issue_id: u32) {
         storage::set_assignment(&env, &org_id, issue_id, &contributor);
         let count = storage::get_org_assignment_count(&env, &contributor, &org_id);
         storage::set_org_assignment_count(&env, &contributor, &org_id, count + 1);

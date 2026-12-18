@@ -10,7 +10,10 @@ extern crate std;
 
 use std::boxed::Box;
 
-use soroban_sdk::{testutils::Address as _, Address, Env, Symbol};
+use soroban_sdk::{
+    testutils::{Address as _, Events},
+    Address, Env, Symbol,
+};
 
 use crate::{WorkloadGovernor, WorkloadGovernorClient};
 
@@ -62,14 +65,16 @@ fn unit_full_lifecycle() {
     assert!(t.client.has_applied(&contributor, &org, &1u32));
     assert_eq!(t.client.get_global_application_count(&contributor), 1);
 
-    t.client.assign_issue(&maintainer, &contributor, &org, &1u32);
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &1u32);
 
     assert!(!t.client.has_applied(&contributor, &org, &1u32));
     assert!(t.client.is_assigned(&contributor, &org, &1u32));
     assert_eq!(t.client.get_org_assignment_count(&contributor, &org), 1);
     assert_eq!(t.client.get_global_application_count(&contributor), 0);
 
-    t.client.complete_assignment(&maintainer, &contributor, &org, &1u32);
+    t.client
+        .complete_assignment(&maintainer, &contributor, &org, &1u32);
 
     assert!(!t.client.is_assigned(&contributor, &org, &1u32));
     assert_eq!(t.client.get_org_assignment_count(&contributor, &org), 0);
@@ -86,8 +91,10 @@ fn unit_revoke_lifecycle() {
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
     t.client.apply_for_issue(&contributor, &org, &42u32);
-    t.client.assign_issue(&maintainer, &contributor, &org, &42u32);
-    t.client.revoke_assignment(&maintainer, &contributor, &org, &42u32);
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &42u32);
+    t.client
+        .revoke_assignment(&maintainer, &contributor, &org, &42u32);
 
     assert!(!t.client.is_assigned(&contributor, &org, &42u32));
     assert_eq!(t.client.get_org_assignment_count(&contributor, &org), 0);
@@ -160,9 +167,117 @@ fn unit_saturating_sub_zero_floor_org() {
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
     t.client.apply_for_issue(&contributor, &org, &1u32);
-    t.client.assign_issue(&maintainer, &contributor, &org, &1u32);
-    t.client.complete_assignment(&maintainer, &contributor, &org, &1u32);
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &1u32);
+    t.client
+        .complete_assignment(&maintainer, &contributor, &org, &1u32);
     assert_eq!(t.client.get_org_assignment_count(&contributor, &org), 0);
+}
+
+#[test]
+fn unit_cap_vote_accepts_inclusive_deadline() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let voter = Address::generate(&t.env);
+    t.env.ledger().set_sequence_number(50);
+
+    t.client.initialize(&admin);
+    t.client
+        .propose_global_application_cap(&admin, &1u32, &5u32, &50u32);
+    t.client.vote_on_cap_proposal(&voter, &1u32, &true);
+
+    let proposal = t.client.get_cap_proposal(&1u32).unwrap();
+    assert_eq!(proposal.yes_votes, 1);
+    assert_eq!(proposal.no_votes, 0);
+    assert!(!proposal.executed);
+    assert_eq!(t.env.events().all().len(), 3);
+}
+
+#[test]
+fn unit_cap_execution_accepts_inclusive_deadline() {
+    use crate::errors::ContractError;
+    use soroban_sdk::Error;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let voter = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("newcap");
+    t.env.ledger().set_sequence_number(49);
+
+    t.client.initialize(&admin);
+    t.client
+        .propose_global_application_cap(&admin, &1u32, &5u32, &50u32);
+    t.client.vote_on_cap_proposal(&voter, &1u32, &true);
+    t.env.ledger().set_sequence_number(50);
+
+    assert_eq!(t.client.execute_cap_proposal(&1u32), 5);
+    assert_eq!(t.client.get_global_application_limit(), 5);
+    let proposal = t.client.get_cap_proposal(&1u32).unwrap();
+    assert_eq!(proposal.yes_votes, 1);
+    assert!(proposal.executed);
+    assert_eq!(t.env.events().all().len(), 4);
+
+    for issue_id in 0u32..5 {
+        t.client.apply_for_issue(&contributor, &org, &issue_id);
+    }
+    assert_eq!(
+        t.client.try_apply_for_issue(&contributor, &org, &5u32),
+        Err(Ok(Error::from_contract_error(
+            ContractError::GlobalApplicationLimitReached as u32
+        )))
+    );
+}
+
+#[test]
+fn unit_expired_cap_vote_and_execution_leave_state_and_events_unchanged() {
+    use crate::errors::ContractError;
+    use soroban_sdk::Error;
+
+    let vote = TestEnv::new();
+    let admin = Address::generate(&vote.env);
+    let voter = Address::generate(&vote.env);
+    vote.env.ledger().set_sequence_number(50);
+    vote.client.initialize(&admin);
+    vote.client
+        .propose_global_application_cap(&admin, &1u32, &5u32, &50u32);
+    vote.env.ledger().set_sequence_number(51);
+
+    let vote_event_count = vote.env.events().all().len();
+    assert_eq!(
+        vote.client.try_vote_on_cap_proposal(&voter, &1u32, &true),
+        Err(Ok(Error::from_contract_error(
+            ContractError::ProposalExpired as u32
+        )))
+    );
+    let proposal = vote.client.get_cap_proposal(&1u32).unwrap();
+    assert_eq!((proposal.yes_votes, proposal.no_votes), (0, 0));
+    assert_eq!(vote.client.get_global_application_limit(), 15);
+    assert_eq!(vote.env.events().all().len(), vote_event_count);
+
+    let execute = TestEnv::new();
+    let admin = Address::generate(&execute.env);
+    let voter = Address::generate(&execute.env);
+    execute.env.ledger().set_sequence_number(49);
+    execute.client.initialize(&admin);
+    execute
+        .client
+        .propose_global_application_cap(&admin, &1u32, &5u32, &50u32);
+    execute.client.vote_on_cap_proposal(&voter, &1u32, &true);
+    execute.env.ledger().set_sequence_number(51);
+
+    let execute_event_count = execute.env.events().all().len();
+    assert_eq!(
+        execute.client.try_execute_cap_proposal(&1u32),
+        Err(Ok(Error::from_contract_error(
+            ContractError::ProposalExpired as u32
+        )))
+    );
+    let proposal = execute.client.get_cap_proposal(&1u32).unwrap();
+    assert_eq!((proposal.yes_votes, proposal.no_votes), (1, 0));
+    assert!(!proposal.executed);
+    assert_eq!(execute.client.get_global_application_limit(), 15);
+    assert_eq!(execute.env.events().all().len(), execute_event_count);
 }
 
 #[test]
@@ -270,7 +385,8 @@ fn unit_error_org_assignment_limit_reached() {
         t.client.assign_issue(&maintainer, &contributor, &org, &i);
     }
     t.client.apply_for_issue(&contributor, &org, &99u32);
-    t.client.assign_issue(&maintainer, &contributor, &org, &99u32); // OrgAssignmentLimitReached
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &99u32); // OrgAssignmentLimitReached
 }
 
 #[test]
@@ -309,7 +425,8 @@ fn unit_error_application_not_found_assign() {
 
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
-    t.client.assign_issue(&maintainer, &contributor, &org, &99u32); // ApplicationNotFound
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &99u32); // ApplicationNotFound
 }
 
 #[test]
@@ -323,7 +440,8 @@ fn unit_error_assignment_not_found_complete() {
 
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
-    t.client.complete_assignment(&maintainer, &contributor, &org, &99u32); // AssignmentNotFound
+    t.client
+        .complete_assignment(&maintainer, &contributor, &org, &99u32); // AssignmentNotFound
 }
 
 #[test]
@@ -337,7 +455,8 @@ fn unit_error_assignment_not_found_revoke() {
 
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
-    t.client.revoke_assignment(&maintainer, &contributor, &org, &99u32); // AssignmentNotFound
+    t.client
+        .revoke_assignment(&maintainer, &contributor, &org, &99u32); // AssignmentNotFound
 }
 
 #[test]
@@ -408,7 +527,14 @@ fn arb_org_name() -> impl Strategy<Value = std::string::String> {
 
 fn fresh_client(
     org_name: &str,
-) -> (Env, WorkloadGovernorClient<'static>, Address, Address, Address, Symbol) {
+) -> (
+    Env,
+    WorkloadGovernorClient<'static>,
+    Address,
+    Address,
+    Address,
+    Symbol,
+) {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register_contract(None, WorkloadGovernor);
@@ -840,7 +966,8 @@ fn unit_upgrade_functions_behave_identically() {
     assert_eq!(t.client.get_global_application_count(&t.contributor), 2);
 
     // withdraw_application: issue 10 was pending pre-upgrade
-    t.client.withdraw_application(&t.contributor, &t.org, &10u32);
+    t.client
+        .withdraw_application(&t.contributor, &t.org, &10u32);
     assert!(!t.client.has_applied(&t.contributor, &t.org, &10u32));
     assert_eq!(t.client.get_global_application_count(&t.contributor), 1);
 
@@ -868,8 +995,7 @@ fn unit_upgrade_functions_behave_identically() {
     t.client
         .register_maintainer(&t.admin, &new_maintainer, &new_org);
     // verify: new maintainer can accept an application
-    t.client
-        .apply_for_issue(&t.contributor, &new_org, &1u32);
+    t.client.apply_for_issue(&t.contributor, &new_org, &1u32);
     t.client
         .assign_issue(&new_maintainer, &t.contributor, &new_org, &1u32);
     assert!(t.client.is_assigned(&t.contributor, &new_org, &1u32));
@@ -877,8 +1003,7 @@ fn unit_upgrade_functions_behave_identically() {
     // limit helpers still return correct values
     assert_eq!(
         t.client.get_global_application_capacity(&t.contributor),
-        crate::storage::GLOBAL_APP_LIMIT
-            - t.client.get_global_application_count(&t.contributor)
+        crate::storage::GLOBAL_APP_LIMIT - t.client.get_global_application_count(&t.contributor)
     );
     assert_eq!(
         t.client.get_org_assignment_capacity(&t.contributor, &t.org),
@@ -902,17 +1027,22 @@ fn unit_upgrade_limits_still_enforced() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         t.client.apply_for_issue(&t.contributor, &t.org, &99u32);
     }));
-    assert!(result.is_err(), "global cap must still be enforced post-upgrade");
+    assert!(
+        result.is_err(),
+        "global cap must still be enforced post-upgrade"
+    );
 
     // Org assignment cap: issue 20 is already assigned (count=1).
     // Free up global slots, then assign 3 more to reach cap of 4.
     for i in 31u32..34 {
-        t.client.assign_issue(&t.maintainer, &t.contributor, &t.org, &i);
+        t.client
+            .assign_issue(&t.maintainer, &t.contributor, &t.org, &i);
     }
     assert_eq!(t.client.get_org_assignment_count(&t.contributor, &t.org), 4);
     // issue 34 is still a pending application (applied in the loop above)
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        t.client.assign_issue(&t.maintainer, &t.contributor, &t.org, &34u32);
+        t.client
+            .assign_issue(&t.maintainer, &t.contributor, &t.org, &34u32);
     }));
     assert!(
         result.is_err(),
@@ -945,7 +1075,8 @@ fn prop_storage_key_collision_freedom() {
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
     t.client.apply_for_issue(&contributor, &org, &1u32);
-    t.client.assign_issue(&maintainer, &contributor, &org, &1u32);
+    t.client
+        .assign_issue(&maintainer, &contributor, &org, &1u32);
 
     // All six storage categories return correct, independent values
     assert_eq!(t.client.get_global_application_count(&contributor), 0); // consumed by assign
@@ -1073,7 +1204,10 @@ mod error_cases {
             client.apply_for_issue(&contributor, &o, &i);
         }
         let result = client.try_apply_for_issue(&contributor, &o, &99u32);
-        assert_eq!(result, Err(Ok(ce(ContractError::GlobalApplicationLimitReached))));
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::GlobalApplicationLimitReached)))
+        );
     }
 
     /// Error 7 — `OrgAssignmentLimitReached`: contributor has 4 active assignments in the org.
@@ -1093,7 +1227,10 @@ mod error_cases {
         }
         client.apply_for_issue(&contributor, &o, &99u32);
         let result = client.try_assign_issue(&maintainer, &contributor, &o, &99u32);
-        assert_eq!(result, Err(Ok(ce(ContractError::OrgAssignmentLimitReached))));
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::OrgAssignmentLimitReached)))
+        );
     }
 
     /// Error 8 — `DuplicateApplication`: same (contributor, org, issue) applied twice.
@@ -1161,4 +1298,3 @@ mod error_cases {
         assert_eq!(result, Err(Ok(ce(ContractError::AlreadyAssigned))));
     }
 }
-

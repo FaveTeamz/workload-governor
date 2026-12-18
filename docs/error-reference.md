@@ -11,12 +11,20 @@ All errors raised by WorkloadGovernor are variants of `ContractError` — a `#[c
 | 3 | `UnauthorizedAdmin` | The `admin` argument did not pass `require_auth` — wrong signer or wrong address | Ensure the transaction is signed by the exact admin address stored on-chain. |
 | 4 | `UnauthorizedMaintainer` | The caller is not a registered maintainer for the given `org_id` | Have the admin call `register_maintainer` for this address/org pair before calling maintainer-only functions. |
 | 5 | `UnauthorizedContributor` | The contributor address did not pass `require_auth` | Ensure the transaction is signed by the contributor whose address is passed in. |
-| 6 | `GlobalApplicationLimitReached` | Contributor already holds 15 pending applications across all orgs | Withdraw at least one existing application with `withdraw_application`, then retry. |
+| 6 | `GlobalApplicationLimitReached` | Contributor reached the active global cap | Withdraw at least one existing application with `withdraw_application`, then retry. |
 | 7 | `OrgAssignmentLimitReached` | Contributor already holds 4 active assignments in the target org | Wait for existing assignments in that org to be completed or revoked, then retry. |
 | 8 | `DuplicateApplication` | An application for this `(contributor, org_id, issue_id)` triple already exists | No action needed — the application already exists. To reset it, call `withdraw_application` first. |
 | 9 | `ApplicationNotFound` | No pending application found for the given triple | The application may have expired (Wave TTL elapsed) or was never submitted. Re-apply with `apply_for_issue`. |
 | 10 | `AssignmentNotFound` | No active assignment found for the given `(org_id, issue_id, contributor)` triple | The assignment does not exist or was already removed. Verify the triple with `is_assigned` before calling. |
 | 11 | `AlreadyAssigned` | An active assignment already exists for this issue and contributor | Call `complete_assignment` or `revoke_assignment` to close the existing assignment before re-assigning. |
+| 12 | `CapProposalAlreadyExists` | The proposal identifier is already in use | Use a new proposal identifier. |
+| 13 | `CapProposalNotFound` | The requested cap proposal does not exist | Check the proposal identifier with `get_cap_proposal`. |
+| 14 | `AlreadyVoted` | The address has already voted on this proposal | A voter may cast one ballot per proposal. |
+| 15 | `ProposalExpired` | The current ledger is after the proposal's inclusive deadline | Votes and execution must occur no later than the proposal's deadline ledger. |
+| 16 | `ProposalNotApproved` | Yes votes do not exceed no votes | Execution requires strictly more yes votes than no votes. |
+| 17 | `CapProposalAlreadyExecuted` | The proposal has already changed the cap | Each proposal can be executed only once. |
+| 18 | `InvalidGlobalApplicationCap` | The proposed cap is zero | Propose a cap greater than zero. |
+| 19 | `InvalidProposalDeadline` | The deadline is before the current ledger | Use the current ledger or a later ledger as the deadline. |
 
 ---
 
@@ -118,3 +126,8 @@ assign_issue(maintainer, frank, "org-f", 20)
 | `get_org_assignment_count` | — |
 | `has_applied` | — |
 | `is_assigned` | — |
+| `propose_global_application_cap` | 2, 3, 12, 18, 19 |
+| `vote_on_cap_proposal` | 13, 14, 15, 17 |
+| `execute_cap_proposal` | 13, 15, 16, 17 |
+| `get_cap_proposal` | — |
+| `get_global_application_limit` | — |

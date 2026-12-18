@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ledger-bounded voting to change the global application cap; voting and execution accept the proposal's deadline ledger inclusively (#1488).
 - Inline Rustdoc comments for every `pub fn` in the contract source (#68).
 - `.env.example` files for backend and frontend packages (#70).
 - This `CHANGELOG.md` and the release process documentation (#71).
