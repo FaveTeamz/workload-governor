@@ -8,9 +8,10 @@
  * scroll. Skeleton cards are shown while the next page loads. A "no more
  * issues" sentinel is displayed when all pages have been fetched.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useWallet } from '../hooks/useWallet';
+import { useMaintainerStatus } from '../hooks/useMaintainerAuth';
 import {
   useInfiniteOrgIssues,
   type OrgIssue,
@@ -18,7 +19,17 @@ import {
 import type { Difficulty } from '../hooks/useOrgIssues';
 import type { IssueStatus } from '../hooks/useOrgIssues';
 import { useToast } from '../components/Toast';
-import { IssueCardSkeleton } from '../components/SkeletonScreens';
+import { IssueCardSkeleton } from '../components/IssueCardSkeleton';
+import { useTxModal } from '../hooks/useTxModal';
+
+/**
+ * Code-split: TxConfirmModal and the Stellar XDR serialization library it
+ * pulls in are excluded from the initial bundle.  The chunk is fetched on
+ * demand the first time a user triggers a transaction confirmation dialog.
+ */
+const TxConfirmModal = lazy(
+  () => import('../components/TxConfirmModal')
+);
 import './OrgIssuesPage.css';
 
 const GLOBAL_CAP = 15;
@@ -35,6 +46,29 @@ const STATUS_LABEL: Record<IssueStatus, string> = {
   assigned: 'Assigned',
 };
 
+interface FreighterApi {
+  signTransaction: (
+    xdr: string,
+    options: { network: string; accountToSign: string },
+  ) => Promise<{ signedTxXdr?: string; error?: string }>;
+}
+
+interface PreparedTransaction {
+  xdr: string;
+  fee: string;
+}
+
+function formatFee(feeStroops: string): string {
+  const stroops = BigInt(feeStroops);
+  const whole = stroops / 10_000_000n;
+  const fraction = (stroops % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '') || '0';
+  return `${whole}.${fraction} XLM`;
+}
+
+function getFreighter(): FreighterApi | null {
+  return (globalThis as typeof globalThis & { __freighter_api__?: FreighterApi }).__freighter_api__ ?? null;
+}
+
 // ── IssueRow ──────────────────────────────────────────────────────────────────
 
 interface IssueRowProps {
@@ -45,6 +79,7 @@ interface IssueRowProps {
   onWithdraw: (issueId: string) => void;
   busy: boolean;
   txHash: string | null;
+  revealWithSkeleton: boolean;
 }
 
 function IssueRow({
@@ -55,14 +90,16 @@ function IssueRow({
   onWithdraw,
   busy,
   txHash,
+  revealWithSkeleton,
 }: IssueRowProps) {
+  const [showSkeleton, setShowSkeleton] = useState(revealWithSkeleton);
   const showApply = issue.status === 'open';
   const showWithdraw = issue.status === 'applied';
   const isDisabled = !canApply || busy;
   const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
 
   return (
-    <div className="org-issue-row">
+    <div className="org-issue-row issue-card-slot">
       <div className="org-issue-row__info">
         <h3 className="org-issue-row__title">{issue.title}</h3>
         <div className="org-issue-row__meta">
@@ -132,12 +169,20 @@ function IssueRow({
           )}
         </div>
       </div>
+      {showSkeleton && (
+        <IssueCardSkeleton
+          className="org-issue-row org-issue-row__loading-overlay"
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setShowSkeleton(false);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function SkeletonRow() {
-  return <div className="org-issue-row org-issue-row--skeleton" aria-busy="true" />;
+  return <IssueCardSkeleton className="org-issue-row" />;
 }
 
 // ── OrgIssuesPage ─────────────────────────────────────────────────────────────
@@ -151,6 +196,9 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
   const wallet = useWallet();
   const [searchParams, setSearchParams] = useSearchParams();
   const { add: addToast } = useToast();
+  const txModal = useTxModal();
+  // Contract-backed maintainer check (#1261): contributors see a read-only notice.
+  const maintainer = useMaintainerStatus(org_id ?? '', apiBase);
 
   const {
     issues,
@@ -165,6 +213,17 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
   } = useInfiniteOrgIssues(apiBase, org_id ?? '', wallet.publicKey ?? null);
 
   const [busyIssue, setBusyIssue] = useState<string | null>(null);
+  const transaction = useRef<AbortController | null>(null);
+  const { _reject: cancelReview } = txModal;
+
+  useEffect(() => {
+    if (!wallet.publicKey && transaction.current) {
+      transaction.current.abort();
+      cancelReview();
+      setBusyIssue(null);
+    }
+  }, [wallet.publicKey, cancelReview]);
+
   const [txHash, setTxHash] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [searchInput, setSearchInput] = useState(searchParams.get('search') ?? '');
@@ -276,68 +335,136 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
+  async function executeReviewedTransaction(action: 'apply' | 'withdraw', issueId: string, signal: AbortSignal): Promise<string> {
+    if (!wallet.publicKey || !org_id) throw new Error('Connect your wallet before submitting a transaction.');
+
+    const horizonBase = import.meta.env.VITE_HORIZON_URL ?? 'https://horizon-testnet.stellar.org';
+    const accountResponse = await fetch(`${horizonBase}/accounts/${encodeURIComponent(wallet.publicKey)}`, { signal });
+    if (!accountResponse.ok) throw new Error(`Failed to fetch account sequence: ${accountResponse.status}`);
+    const account = await accountResponse.json() as { sequence: string };
+
+    signal.throwIfAborted();
+    const buildResponse = await fetch(`${apiBase}/transactions/${action}`, {
+      signal,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contributor: wallet.publicKey,
+        org_id,
+        issue_id: Number(issueId),
+        sequence: account.sequence,
+      }),
+    });
+    if (!buildResponse.ok) {
+      const body = await buildResponse.json().catch(() => ({})) as { error?: string };
+      throw new Error(body.error ?? `Failed to prepare transaction: ${buildResponse.status}`);
+    }
+
+    const prepared = await buildResponse.json() as PreparedTransaction;
+    const issue = issues.find((item) => item.issue_id === issueId);
+    const operation = action === 'apply' ? 'apply_for_issue' : 'withdraw_application';
+    const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
+    signal.throwIfAborted();
+    await txModal.confirm({
+      action: `${action === 'apply' ? 'Apply for' : 'Withdraw from'} ${issue?.title ?? `issue ${issueId}`}`,
+      operation,
+      parameters: {
+        contributor: wallet.publicKey,
+        org_id,
+        issue_id: Number(issueId),
+      },
+      target: `Organization ${org_id} / Issue ${issueId}`,
+      fee: formatFee(prepared.fee),
+      network,
+      destructive: action === 'withdraw',
+      xdr: prepared.xdr,
+      confirmLabel: action === 'apply' ? 'Confirm application' : 'Confirm withdrawal',
+    });
+
+    signal.throwIfAborted();
+    txModal.setLoading();
+    const freighter = getFreighter();
+    if (!freighter) throw new Error('Freighter extension not found.');
+
+    const { signedTxXdr, error: signError } = await freighter.signTransaction(prepared.xdr, {
+      network: network.toUpperCase(),
+      accountToSign: wallet.publicKey,
+    });
+    if (signError) throw new Error(`Signing failed: ${signError}`);
+    if (!signedTxXdr) throw new Error('Freighter did not return a signed transaction.');
+
+    signal.throwIfAborted();
+    const submitResponse = await fetch(`${apiBase}/transactions/submit`, {
+      signal,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signed_xdr: signedTxXdr }),
+    });
+    if (!submitResponse.ok) {
+      const body = await submitResponse.json().catch(() => ({})) as { error?: string; reason?: string };
+      throw new Error(body.reason ?? body.error ?? `Transaction submission failed: ${submitResponse.status}`);
+    }
+
+    const result = await submitResponse.json() as { hash: string };
+    return result.hash;
+  }
+
   async function handleApply(issueId: string) {
     if (!wallet.publicKey) return;
     setBusyIssue(issueId);
     setTxHash(null);
 
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
+      const hash = await executeReviewedTransaction('apply', issueId, controller.signal);
       setIssueStatus(issueId, 'applied');
-
-      const res = await fetch(
-        `${apiBase}/orgs/${encodeURIComponent(org_id!)}/issues/${encodeURIComponent(issueId)}/apply`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contributor: wallet.publicKey }),
-        },
-      );
-      if (!res.ok) throw new Error(`Apply failed: ${res.status}`);
-      const data = (await res.json()) as { tx_hash?: string };
-      if (data.tx_hash) setTxHash(data.tx_hash);
+      setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
       addToast(issue ? `Applied for "${issue.title}"` : 'Applied for issue', 'success');
     } catch (err) {
-      setIssueStatus(issueId, 'open');
-      addToast(err instanceof Error ? err.message : 'Apply failed', 'error');
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        addToast(err instanceof Error ? err.message : 'Apply failed', 'error');
+      }
     } finally {
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
 
   async function handleWithdraw(issueId: string) {
     if (!wallet.publicKey) return;
-    const confirmed = window.confirm(
-      'Withdraw this application? This will free one global cap slot.',
-    );
-    if (!confirmed) return;
-
     setBusyIssue(issueId);
     setTxHash(null);
 
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
+      const hash = await executeReviewedTransaction('withdraw', issueId, controller.signal);
       setIssueStatus(issueId, 'open');
-
-      const txRes = await fetch(`${apiBase}/transactions/withdraw`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contributor: wallet.publicKey,
-          org_id: org_id,
-          issue_id: Number(issueId),
-          sequence: '0',
-        }),
-      });
-      if (!txRes.ok) throw new Error(`Withdraw failed: ${txRes.status}`);
+      setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
       addToast(issue ? `Withdrawn from "${issue.title}"` : 'Withdrawn from issue', 'info');
     } catch (err) {
-      setIssueStatus(issueId, 'applied');
-      addToast(err instanceof Error ? err.message : 'Withdraw failed', 'error');
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        addToast(err instanceof Error ? err.message : 'Withdraw failed', 'error');
+      }
     } finally {
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
+
+  const revealedIssueIds = useRef(new Set<string>());
+  useEffect(() => {
+    revealedIssueIds.current = new Set(issues.map((issue) => issue.issue_id));
+  }, [issues]);
 
   const showCapBanner = !loading && wallet.publicKey && (globalCapReached || orgCapReached);
 
@@ -360,6 +487,18 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
           ↺ Refresh
         </button>
       </div>
+
+      {wallet.publicKey && maintainer.isLoading && (
+        <p className="org-issues-page__role" role="status" aria-live="polite">
+          Checking maintainer access…
+        </p>
+      )}
+      {wallet.publicKey && !maintainer.isLoading && !maintainer.isMaintainer && (
+        <p className="org-issues-page__role" role="status" data-testid="read-only-banner">
+          Connected as Contributor (Read-Only Mode)
+          {maintainer.error ? ' — maintainer status could not be verified.' : ''}
+        </p>
+      )}
 
       {!wallet.publicKey && (
         <div className="org-issues-page__connect">
@@ -498,6 +637,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               onWithdraw={handleWithdraw}
               busy={busyIssue === issue.issue_id}
               txHash={busyIssue === issue.issue_id ? txHash : null}
+              revealWithSkeleton={!revealedIssueIds.current.has(issue.issue_id)}
             />
           ))}
 
@@ -509,7 +649,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               aria-busy="true"
             >
               {Array.from({ length: SKELETON_COUNT }, (_, i) => (
-                <IssueCardSkeleton key={i} />
+                <SkeletonRow key={i} />
               ))}
             </div>
           )}
@@ -532,6 +672,11 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
           )}
         </div>
       )}
+      {/* Lazy-loaded: TxConfirmModal chunk is only fetched when a
+          transaction confirmation is needed, keeping the initial bundle small. */}
+      <Suspense fallback={null}>
+        <TxConfirmModal modal={txModal} />
+      </Suspense>
     </main>
   );
 }

@@ -12,10 +12,15 @@ on:
         default: testnet
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   smoke:
     name: Smoke test all 13 contract functions
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 

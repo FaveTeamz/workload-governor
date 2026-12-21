@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useBookmarkedOrgs } from "../hooks/useBookmarkedOrgs";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -121,13 +122,16 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   // ── Filtered options ────────────────────────────────────────────────────────
 
-  const filtered: Org[] = [
-    ALL_ORGS_OPTION,
-    ...orgs.filter((o) =>
-      o.name.toLowerCase().includes(query.toLowerCase()) ||
-      o.id.toLowerCase().includes(query.toLowerCase())
-    ),
-  ];
+  // Bookmarked orgs are pinned under "Favorite Organizations", right after
+  // "All Orgs" (#1264). Keyboard navigation follows this same order.
+  const { isBookmarked, toggleBookmark } = useBookmarkedOrgs();
+  const matching = orgs.filter((o) =>
+    o.name.toLowerCase().includes(query.toLowerCase()) ||
+    o.id.toLowerCase().includes(query.toLowerCase())
+  );
+  const favorites = matching.filter((o) => isBookmarked(o.id));
+  const others = matching.filter((o) => !isBookmarked(o.id));
+  const filtered: Org[] = [ALL_ORGS_OPTION, ...favorites, ...others];
 
   // ── Selection ────────────────────────────────────────────────────────────────
 
@@ -162,21 +166,41 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           setOpen(true);
           setActiveIndex(0);
         } else {
-          setActiveIndex((i) => Math.min(i + 1, filtered.length - 1));
+          setActiveIndex((i) => (i < 0 ? 0 : Math.min(i + 1, filtered.length - 1)));
         }
         break;
 
       case "ArrowUp":
         e.preventDefault();
-        setActiveIndex((i) => Math.max(i - 1, 0));
+        if (!open) {
+          setOpen(true);
+          setActiveIndex(Math.max(0, filtered.length - 1));
+        } else {
+          setActiveIndex((i) => Math.max(i - 1, 0));
+        }
+        break;
+
+      case "Home":
+        if (open && filtered.length > 0) {
+          e.preventDefault();
+          setActiveIndex(0);
+        }
+        break;
+
+      case "End":
+        if (open && filtered.length > 0) {
+          e.preventDefault();
+          setActiveIndex(filtered.length - 1);
+        }
         break;
 
       case "Enter":
         e.preventDefault();
         if (open && activeIndex >= 0 && activeIndex < filtered.length) {
           selectOrg(filtered[activeIndex]);
-        } else {
-          setOpen((o) => !o);
+        } else if (!open) {
+          setOpen(true);
+          setActiveIndex(0);
         }
         break;
 
@@ -191,7 +215,11 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
         break;
 
       case "Tab":
-        setOpen(false);
+        if (open && activeIndex >= 0 && activeIndex < filtered.length) {
+          selectOrg(filtered[activeIndex]);
+        } else {
+          setOpen(false);
+        }
         break;
     }
   }
@@ -231,7 +259,7 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
         Organisation
       </label>
 
-      <div className="org-selector__control" role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-owns={listboxId}>
+      <div className="org-selector__control">
         {selectedOrg.id && !open && (
           <OrgAvatar org={selectedOrg} />
         )}
@@ -249,9 +277,10 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           aria-label="Search organisations"
           aria-autocomplete="list"
           aria-controls={listboxId}
+          aria-haspopup="listbox"
           aria-activedescendant={
             open && activeIndex >= 0
-              ? `org-option-${filtered[activeIndex]?.id ?? "all"}`
+              ? `org-option-${filtered[activeIndex]?.id || "all"}`
               : undefined
           }
           aria-expanded={open}
@@ -266,6 +295,16 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           }}
           onKeyDown={handleKeyDown}
         />
+        {selectedOrg.id && (
+          <button
+            className="org-selector__chevron"
+            type="button"
+            aria-label={`Clear organisation filter ${selectedOrg.name}`}
+            onClick={() => selectOrg(ALL_ORGS_OPTION)}
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        )}
         <button
           className="org-selector__chevron"
           tabIndex={-1}
@@ -293,7 +332,21 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
               No organisations match "{query}"
             </li>
           ) : (
-            filtered.map((org, idx) => (
+            filtered.flatMap((org, idx) => [
+              ...(favorites.length > 0 && idx === 1
+                ? [
+                    <li key="__favorites__" role="presentation" className="org-selector__group-label">
+                      Favorite Organizations
+                    </li>,
+                  ]
+                : []),
+              ...(favorites.length > 0 && idx === favorites.length + 1 && others.length > 0
+                ? [
+                    <li key="__all-orgs__" role="presentation" className="org-selector__group-label">
+                      All Organizations
+                    </li>,
+                  ]
+                : []),
               <li
                 key={org.id || "__all__"}
                 id={`org-option-${org.id || "all"}`}
@@ -324,11 +377,29 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
                     {org.activeIssueCount}
                   </span>
                 )}
+                {org.id !== "" && (
+                  <button
+                    type="button"
+                    className={`org-selector__bookmark${isBookmarked(org.id) ? " org-selector__bookmark--on" : ""}`}
+                    aria-label="Bookmark organization"
+                    aria-pressed={isBookmarked(org.id)}
+                    title={isBookmarked(org.id) ? `Remove ${org.name} from favorites` : `Add ${org.name} to favorites`}
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      // Toggle the bookmark without selecting the org or closing the list.
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleBookmark(org.id);
+                    }}
+                  >
+                    {isBookmarked(org.id) ? "★" : "☆"}
+                  </button>
+                )}
                 {selectedOrg.id === org.id && (
                   <span className="org-selector__checkmark" aria-hidden="true">✓</span>
                 )}
-              </li>
-            ))
+              </li>,
+            ])
           )}
         </ul>
       )}
