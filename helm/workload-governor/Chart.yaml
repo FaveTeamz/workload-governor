@@ -1,0 +1,16 @@
+apiVersion: v2
+name: workload-governor
+description: Helm chart for WorkloadGovernor - Stellar / Soroban workload cap service
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - workload-governor
+  - stellar
+  - soroban
+home: https://github.com/FaveTeamz/workload-governor
+sources:
+  - https://github.com/FaveTeamz/workload-governor
+maintainers:
+  - name: FaveTeamz
+    url: https://github.com/FaveTeamz

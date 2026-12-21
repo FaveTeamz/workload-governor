@@ -2,9 +2,61 @@
 
 Run the full WorkloadGovernor stack — contract, backend, and frontend — in under 30 minutes.
 
+Two setup paths are available:
+
+| Path | Best for |
+|---|---|
+| [Devcontainer (recommended)](#devcontainer-setup-recommended) | Any OS — zero manual toolchain install |
+| [Manual setup](#manual-setup) | macOS / Linux — you already have Rust and Docker |
+
 ---
 
-## Prerequisites
+## Devcontainer Setup (Recommended)
+
+The devcontainer provisions Node.js 20, stable Rust, the WebAssembly target, and the recommended VS Code extensions.
+
+### Starting the devcontainer
+
+- **GitHub Codespaces** — Open the repository on GitHub and select **Code → Codespaces → Create codespace**.
+- **VS Code** — Install Docker and the Dev Containers extension. Open the cloned repository and run **Dev Containers: Reopen in Container** from the Command Palette.
+
+Wait for the post-create setup to finish. It installs `wasm32v1-none` for the active Rust toolchain and runs `npm ci` at the repository root, in `frontend/`, and in `backend/`. A first build may take several minutes depending on image pulls and dependency caches. Use **Codespaces: Rebuild Container** or **Dev Containers: Rebuild Container** to apply the setup to an existing environment.
+
+Verify the provisioned tools from the container terminal:
+
+```bash
+node -v
+cargo --version
+rustup target list --installed | grep -x wasm32v1-none
+```
+
+The Node version should start with `v20.`. Run `make test-all` from the repository root to check the contract, backend, and frontend.
+
+The container starts PostgreSQL and Redis through Docker Compose. For application configuration and startup, follow [Manual Setup](#manual-setup). Install the Stellar CLI if you need to deploy or invoke contracts.
+
+### Windows-specific notes
+
+- **WSL 2 is required.** Enable it before installing Docker Desktop:
+  ```powershell
+  # Run in PowerShell as Administrator
+  wsl --install
+  # Restart, then install Docker Desktop
+  ```
+- **Line endings:** The repo uses LF. Configure Git before cloning:
+  ```powershell
+  git config --global core.autocrlf input
+  ```
+- **File system performance:** Clone the repo *inside* WSL (e.g. `~/projects/`) rather than on the Windows `C:\` drive. Cross-filesystem mounts (`/mnt/c/...`) are significantly slower for Rust builds.
+- **Port forwarding:** Docker Desktop and VS Code forward ports automatically. If a port doesn't appear, check Docker Desktop → Settings → Resources → WSL Integration.
+- **Freighter wallet:** Install the Chrome extension normally on Windows; it connects to the Vite dev server at `http://localhost:5173`.
+
+---
+
+## Manual Setup
+
+Use this path if you prefer to manage toolchain installations yourself (macOS / Linux).
+
+### Prerequisites
 
 Install and verify each tool before starting.
 
@@ -12,7 +64,7 @@ Install and verify each tool before starting.
 |---|---|---|
 | Rust + Cargo | stable ≥ 1.78 | `curl https://sh.rustup.rs -sSf \| sh` |
 | `wasm32v1-none` target | — | `rustup target add wasm32v1-none` |
-| Stellar CLI | ≥ 21.x | [Install guide](https://developers.stellar.org/docs/tools/developer-tools/stellar-cli) |
+| Stellar CLI | ≥ 22.x | [Install guide](https://developers.stellar.org/docs/tools/developer-tools/stellar-cli) |
 | Node.js | ≥ 20 LTS | [nodejs.org](https://nodejs.org) |
 | Docker + Compose | ≥ 24 | [docker.com](https://www.docker.com/get-started) |
 | Freighter wallet | latest | [Chrome extension](https://www.freighter.app/) |
@@ -31,7 +83,7 @@ docker compose version
 ## 1. Clone and prepare
 
 ```bash
-git clone https://github.com/your-org/workload-governor.git
+git clone https://github.com/FaveTeamz/workload-governor.git
 cd workload-governor
 ```
 
@@ -116,6 +168,27 @@ npm run dev
 # Server listening on http://localhost:3000
 ```
 
+### Seeding Mock Data for Local Development
+
+When starting a fresh database environment, the PostgreSQL tables start completely empty. To immediately populate realistic data for browsing organization task cards, inspecting contributor workload gauges, and testing the leaderboard:
+
+```bash
+npm run db:seed
+```
+
+Or from the `backend/` directory:
+
+```bash
+npm run db:seed
+```
+
+This fast seed script finishes in under 3 seconds and is completely idempotent:
+- **5 Organizations:** `stellar`, `soroban-governor`, `wave-builders`, `defi-alliance`, and `open-tools`
+- **Maintainers:** Registered maintainer addresses for each organization
+- **30 Issues:** Realistic tasks across difficulty tags (`good first issue`, `easy`, `medium`, `hard`) and categories (`frontend`, `backend`, `smart-contract`, `security`, `devops`, `performance`, `ui/ux`)
+- **10 Contributors:** Realistic workload states (e.g., Contributor A at 14/15 pending applications near global cap, Contributor B with 3 active assignments)
+- **Historical Timeline Events:** Populates contract event history and activity feeds for monthly charts and dashboards
+
 Confirm it's healthy:
 
 ```bash
@@ -161,13 +234,35 @@ npm run dev
 
 ---
 
-## Stack summary
+## Environment Variables Reference
+
+| Variable | File | Description |
+|---|---|---|
+| `DATABASE_URL` | `backend/.env` | PostgreSQL connection string |
+| `REDIS_URL` | `backend/.env` | Redis connection string |
+| `CONTRACT_ID` | `backend/.env` | Deployed contract address |
+| `GITHUB_TOKEN` | `backend/.env` | GitHub PAT for issues sync |
+| `JWT_SECRET` | `backend/.env` | Min 32-char secret for JWT signing |
+| `VITE_API_URL` | `frontend/.env` | Backend base URL (no trailing slash) |
+| `VITE_CONTRACT_ID` | `frontend/.env` | Same contract address as backend |
+| `VITE_STELLAR_NETWORK` | `frontend/.env` | `testnet` or `mainnet` |
+| `VITE_STELLAR_RPC_URL` | `frontend/.env` | Soroban RPC endpoint |
+| `VITE_STELLAR_HORIZON_URL` | `frontend/.env` | Horizon REST endpoint |
+| `POSTGRES_USER` | `.env` | Postgres superuser (default: `postgres`) |
+| `POSTGRES_PASSWORD` | `.env` | Postgres password (default: `postgres`) |
+| `POSTGRES_DB` | `.env` | Database name (default: `workload_governor`) |
+
+See `backend/.env.example` and `frontend/.env.example` for all available variables.
+
+---
+
+## Stack Summary
 
 | Service | URL | Started by |
 |---|---|---|
 | PostgreSQL | localhost:5432 | `docker compose up` |
 | Redis | localhost:6379 | `docker compose up` |
-| pgAdmin | http://localhost:5050 | `docker compose up` |
+| pgAdmin | http://localhost:5050 | `docker compose up` (tools profile) |
 | Backend API | http://localhost:3000 | `npm run dev` (root) |
 | Frontend | http://localhost:5173 | `npm run dev` (frontend/) |
 
@@ -192,6 +287,8 @@ brew services stop postgresql    # macOS
 ```
 
 Then re-run `docker compose up -d` and wait for `(healthy)`.
+
+**Devcontainer note:** If you are in a devcontainer, run `docker compose up -d` from the container terminal — Docker commands are forwarded to the host Docker daemon.
 
 ---
 
@@ -250,3 +347,24 @@ Freighter's active network must match `VITE_STELLAR_NETWORK`.
 4. Hard-refresh the browser tab (`Ctrl+Shift+R`).
 
 If the contract was deployed to a different network than Freighter is connected to, transactions will always fail. Re-deploy to the correct network or switch Freighter to match.
+
+---
+
+### 6. Devcontainer build fails / hangs on first open
+
+- Make sure Docker Desktop is **running** before opening VS Code.
+- On Windows, confirm WSL 2 integration is enabled: Docker Desktop → Settings → Resources → WSL Integration → enable your distro.
+- If the build hangs for more than 10 minutes, open the Docker Desktop dashboard, check container logs, and look for network timeouts pulling the base image.
+- Run `docker system prune` to clear stale layers, then reopen in container.
+
+---
+
+### 7. `npm ci` fails inside the devcontainer with EACCES / permission errors
+
+The `node_modules` directory might be owned by root from a previous build.
+
+```bash
+sudo chown -R vscode:vscode node_modules frontend/node_modules
+npm ci
+cd frontend && npm ci
+```

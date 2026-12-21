@@ -1,10 +1,10 @@
-import type { Meta, StoryObj } from "@storybook/react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Table, type ColumnDef } from "./Table";
 import { Badge } from "./Badge";
 import type { BadgeVariant } from "./Badge";
 
 const meta = {
-  title: "Design System/Table",
+  title: "Design System/Table Component",
   component: Table,
   tags: ["autodocs"],
   parameters: {
