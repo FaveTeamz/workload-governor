@@ -26,6 +26,7 @@ export interface ContractEvent {
 type SortDir = "asc" | "desc";
 
 type FilterValue = "all" | "application" | "assignment" | "completion" | "revocation";
+type TimeZoneMode = "local" | "utc";
 
 const PAGE_SIZE = 25;
 
@@ -51,14 +52,17 @@ function truncateHash(hash: string, chars = 8): string {
   return `${hash.slice(0, chars)}…${hash.slice(-chars)}`;
 }
 
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+function formatTimestamp(iso: string, mode: TimeZoneMode): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "Invalid timestamp";
+  return new Intl.DateTimeFormat(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  });
+    ...(mode === "utc" ? { timeZone: "UTC" } : {}),
+  }).format(date);
 }
 
 // ── Copy-to-clipboard button ──────────────────────────────────────────────────
@@ -186,6 +190,7 @@ export function EventHistoryTable({
 
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [filter, setFilter] = useState<FilterValue>("all");
+  const [timeZoneMode, setTimeZoneMode] = useState<TimeZoneMode>("local");
   const [page, setPage] = useState(1);
 
   // Fetch from API unless events were injected as props
@@ -293,6 +298,22 @@ export function EventHistoryTable({
             ))}
           </select>
         </label>
+        <label className="eht-filter-label" htmlFor="eht-time-zone">
+          Timestamp zone
+          <select
+            id="eht-time-zone"
+            className="eht-filter-select"
+            aria-label="Timestamp display zone"
+            value={timeZoneMode}
+            onChange={(event) => setTimeZoneMode(event.target.value as TimeZoneMode)}
+          >
+            <option value="local">Local</option>
+            <option value="utc">UTC</option>
+          </select>
+        </label>
+        <span className="eht-zone-indicator" role="status">
+          Times shown in {timeZoneMode === "utc" ? "UTC" : "local time"}
+        </span>
       </div>
 
       {sorted.length === 0 ? (
@@ -347,7 +368,7 @@ export function EventHistoryTable({
                     <td role="cell" data-label="Org">{ev.org_id}</td>
                     <td className="eht-issue-id" role="cell" data-label="Issue ID">{ev.issue_id}</td>
                     <td role="cell" data-label="Timestamp">
-                      <time dateTime={ev.timestamp}>{formatTimestamp(ev.timestamp)}</time>
+                      <time dateTime={ev.timestamp}>{formatTimestamp(ev.timestamp, timeZoneMode)}</time>
                     </td>
                     <td className="eht-txhash-cell" role="cell" data-label="Transaction Hash">
                       <a
