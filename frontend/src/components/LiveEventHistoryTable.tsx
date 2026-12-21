@@ -46,6 +46,8 @@ type EventHistoryTableProps = {
   pollIntervalMs?: number;
   /** Called after a successful poll — lets the parent sync its own state. */
   onNewEvents?: (newEvents: EventRow[]) => void;
+  /** Maximum incoming events held while paused. */
+  maxPendingEvents?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -139,11 +141,13 @@ function useEventPolling({
   pollIntervalMs,
   initialEvents,
   onNewEvents,
+  maxPendingEvents,
 }: {
   apiBase: string;
   pollIntervalMs: number;
   initialEvents: EventRow[];
   onNewEvents?: (events: EventRow[]) => void;
+  maxPendingEvents: number;
 }) {
   const [rows, setRows] = useState<EventRow[]>(initialEvents);
   // Track which row ids are "new" so we can animate them
@@ -152,6 +156,9 @@ function useEventPolling({
   const tableRef = useRef<HTMLDivElement>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const pendingBufferRef = useRef<EventRow[]>([]);
+  const overflowSnapshotRef = useRef<EventRow[] | null>(null);
+  const isPausedRef = useRef(false);
+  const [isPaused, setIsPaused] = useState(false);
 
   const isScrolledAway = useCallback(() => {
     const el = tableRef.current;
@@ -172,7 +179,25 @@ function useEventPolling({
       fresh.forEach((e) => knownIdsRef.current.add(e.id));
       onNewEvents?.(fresh);
 
-      if (isScrolledAway()) {
+      if (isPausedRef.current) {
+        const existingIds = new Set(pendingBufferRef.current.map((event) => event.id));
+        pendingBufferRef.current = [...pendingBufferRef.current, ...fresh.filter((event) => !existingIds.has(event.id))];
+        if (pendingBufferRef.current.length > maxPendingEvents && overflowSnapshotRef.current === null) {
+          // Keep the visible rows fixed while paused, and stage a full current snapshot for resume.
+          try {
+            const snapshotResponse = await fetch(url);
+            if (snapshotResponse.ok) {
+              overflowSnapshotRef.current = await snapshotResponse.json() as EventRow[];
+              overflowSnapshotRef.current.forEach((event) => knownIdsRef.current.add(event.id));
+              pendingBufferRef.current = [];
+            }
+          } catch {
+            // Keep the newest bounded queue so the user can still resume with its events.
+          }
+          if (overflowSnapshotRef.current === null) pendingBufferRef.current = pendingBufferRef.current.slice(-maxPendingEvents);
+        }
+        setPendingCount(overflowSnapshotRef.current?.length ?? pendingBufferRef.current.length);
+      } else if (isScrolledAway()) {
         // Buffer — show toast instead of immediately inserting
         pendingBufferRef.current = [...fresh, ...pendingBufferRef.current];
         setPendingCount(pendingBufferRef.current.length);
@@ -186,19 +211,33 @@ function useEventPolling({
     } catch {
       // Network errors are silently swallowed — polling will retry
     }
-  }, [apiBase, isScrolledAway, onNewEvents]);
+  }, [apiBase, isScrolledAway, maxPendingEvents, onNewEvents]);
 
   // Flush the pending buffer when user clicks the toast
   const flushPending = useCallback(() => {
-    if (pendingBufferRef.current.length === 0) return;
+    isPausedRef.current = false;
+    setIsPaused(false);
+    const snapshot = overflowSnapshotRef.current;
+    overflowSnapshotRef.current = null;
     const toAdd = pendingBufferRef.current;
     pendingBufferRef.current = [];
     setPendingCount(0);
-    setNewIds(new Set(toAdd.map((e) => e.id)));
-    setRows((prev) => [...toAdd, ...prev]);
+    const orderedEvents = snapshot ?? [...toAdd].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    if (snapshot) {
+      setNewIds(new Set(snapshot.map((event) => event.id)));
+      setRows(snapshot);
+    } else if (orderedEvents.length > 0) {
+      setNewIds(new Set(orderedEvents.map((e) => e.id)));
+      setRows((prev) => [...orderedEvents, ...prev]);
+    }
     setTimeout(() => setNewIds(new Set()), 600);
     // Scroll back to top
-    tableRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    tableRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const pause = useCallback(() => {
+    isPausedRef.current = true;
+    setIsPaused(true);
   }, []);
 
   useEffect(() => {
@@ -236,7 +275,7 @@ function useEventPolling({
     };
   }, [apiBase, poll, pollIntervalMs]);
 
-  return { rows, newIds, tableRef, pendingCount, flushPending };
+  return { rows, newIds, tableRef, pendingCount, isPaused, pause, flushPending };
 }
 
 // ---------------------------------------------------------------------------
@@ -260,26 +299,37 @@ export default function EventHistoryTable({
   apiBase = '/api',
   pollIntervalMs = 10_000,
   onNewEvents,
+  maxPendingEvents = 100,
 }: EventHistoryTableProps) {
-  const { rows, newIds, tableRef, pendingCount, flushPending } = useEventPolling({
+  const { rows, newIds, tableRef, pendingCount, isPaused, pause, flushPending } = useEventPolling({
     apiBase,
     pollIntervalMs,
     initialEvents,
     onNewEvents,
+    maxPendingEvents,
   });
-
-  if (rows.length === 0) return null;
 
   return (
     <div style={{ position: 'relative' }}>
+      <div className="flex items-center gap-3 p-2">
+        {isPaused ? (
+          <button type="button" onClick={flushPending} aria-label={`Resume live event updates${pendingCount > 0 ? ` (${pendingCount} pending)` : ''}`}>
+            Resume live updates{pendingCount > 0 ? ` (${pendingCount} pending)` : ''}
+          </button>
+        ) : (
+          <button type="button" onClick={pause} aria-label="Pause live event updates">
+            Pause live updates
+          </button>
+        )}
+      </div>
       {/* Toast for new events when scrolled away */}
-      {pendingCount > 0 && (
+      {!isPaused && pendingCount > 0 && (
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <NewEventsToast count={pendingCount} onDismiss={flushPending} />
         </div>
       )}
 
-      <div
+      {rows.length > 0 && <div
         ref={tableRef}
         data-testid="event-history-table"
         className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden"
@@ -334,7 +384,7 @@ export default function EventHistoryTable({
             />
           ))}
         </ul>
-      </div>
+      </div>}
     </div>
   );
 }
