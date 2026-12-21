@@ -1,3 +1,4 @@
+import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -71,9 +72,10 @@ describe("RegisterOrgPage — auth guard", () => {
     _nav.fn = vi.fn();
   });
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("shows access denied and API key form when no key is stored", () => {
     renderPage({}, null);
@@ -120,9 +122,10 @@ describe("RegisterOrgPage — auth guard", () => {
 describe("RegisterOrgPage — Step 1: GitHub Org Lookup", () => {
   beforeEach(() => localStorage.setItem("wg_admin_api_key", "key"));
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("renders step 1 heading", () => {
     renderPage();
@@ -221,9 +224,10 @@ describe("RegisterOrgPage — Step 2: Maintainers", () => {
     _nav.fn = vi.fn();
   });
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("shows step 2 heading", async () => {
     await advanceToStep2();
@@ -343,9 +347,10 @@ describe("RegisterOrgPage — Step 3: Cap", () => {
     _nav.fn = vi.fn();
   });
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("shows step 3 heading", async () => {
     await advanceToStep3();
@@ -435,9 +440,10 @@ describe("RegisterOrgPage — Step 4: Review & Submit", () => {
     _nav.fn = vi.fn();
   });
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("shows the org name in the summary", async () => {
     await advanceToStep4();
@@ -531,9 +537,10 @@ describe("RegisterOrgPage — Step 4: Review & Submit", () => {
 describe("RegisterOrgPage — step bar", () => {
   beforeEach(() => localStorage.setItem("wg_admin_api_key", "key"));
   afterEach(() => {
-    localStorage.clear();
-    vi.restoreAllMocks();
-  });
+      localStorage.clear();
+      sessionStorage.clear();
+      vi.restoreAllMocks();
+    });
 
   it("marks step 1 as active on load", () => {
     renderPage();
@@ -546,5 +553,302 @@ describe("RegisterOrgPage — step bar", () => {
     expect(document.querySelectorAll(".step-bar__item--done").length).toBe(1);
     const active = document.querySelector(".step-bar__item--active");
     expect(active?.textContent).toMatch(/2/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Draft persistence
+//
+// Reproduction steps for each case are documented inline.
+// ---------------------------------------------------------------------------
+
+import {
+  saveDraft,
+  loadDraft,
+  clearDraft,
+  draftStorageKey,
+  DRAFT_EXCLUDED_FIELDS,
+} from "../hooks/useRegistrationDraft";
+
+const TEST_NETWORK = "TESTNET";
+const TEST_ACCOUNT = "test-account";
+const DRAFT_ORG = "my-org";
+const DRAFT_CAP = 7;
+const DRAFT_MAINTAINERS = [VALID_STELLAR];
+
+function renderPageWithDraft(
+  props: Partial<React.ComponentProps<typeof RegisterOrgPage>> = {},
+  initialApiKey: string | null = "test-api-key",
+) {
+  if (initialApiKey) {
+    localStorage.setItem("wg_admin_api_key", initialApiKey);
+  } else {
+    localStorage.removeItem("wg_admin_api_key");
+  }
+  return render(
+    <MemoryRouter initialEntries={["/admin/register-org"]}>
+      <Routes>
+        <Route
+          path="/admin/register-org"
+          element={
+            <RegisterOrgPage
+              network={TEST_NETWORK}
+              account={TEST_ACCOUNT}
+              {...props}
+            />
+          }
+        />
+        <Route path="/orgs/:org_id" element={<div data-testid="org-detail">OrgDetail</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe("RegisterOrgPage — draft persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    _nav.fn = vi.fn();
+  });
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  // ── Banner appearance ────────────────────────────────────────────────────
+
+  it("shows the restore banner when a draft exists in session storage on mount", async () => {
+    // Reproduction:
+    //   1. User partially fills in the form and navigates away.
+    //   2. Session storage retains the draft (simulated by saveDraft below).
+    //   3. User navigates back to /admin/register-org.
+    //   4. The restore banner should appear immediately.
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: DRAFT_ORG,
+      maintainers: DRAFT_MAINTAINERS,
+      cap: DRAFT_CAP,
+    });
+    renderPageWithDraft();
+    await waitFor(() =>
+      expect(screen.getByTestId("draft-banner")).toBeTruthy(),
+    );
+    expect(screen.getByRole("alert", { name: /unsaved draft detected/i })).toBeTruthy();
+  });
+
+  it("does not show the banner when no draft is stored", () => {
+    renderPageWithDraft();
+    expect(screen.queryByTestId("draft-banner")).toBeNull();
+  });
+
+  // ── Discard ──────────────────────────────────────────────────────────────
+
+  it("removes the banner and clears session storage on Discard", async () => {
+    // Reproduction:
+    //   1. Draft exists in session storage.
+    //   2. User clicks "Discard" in the banner.
+    //   3. Banner disappears and the draft key is gone from session storage.
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: DRAFT_ORG,
+      maintainers: DRAFT_MAINTAINERS,
+      cap: DRAFT_CAP,
+    });
+    renderPageWithDraft();
+    await waitFor(() => screen.getByTestId("draft-banner"));
+    fireEvent.click(screen.getByRole("button", { name: /discard/i }));
+    await waitFor(() => expect(screen.queryByTestId("draft-banner")).toBeNull());
+    expect(loadDraft(TEST_NETWORK, TEST_ACCOUNT)).toBeNull();
+  });
+
+  // ── AC 1: Restore reruns validation ──────────────────────────────────────
+
+  it("reruns the GitHub validation check when restoring a draft", async () => {
+    // Reproduction:
+    //   1. User typed "my-org", GitHub returned "found", then navigated away.
+    //   2. Draft with orgId:"my-org" is stored.
+    //   3. User returns, sees the banner, clicks "Restore draft".
+    //   4. The GitHub check should be triggered immediately for "my-org".
+    const checkFn = vi.fn().mockResolvedValue("found");
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: DRAFT_ORG,
+      maintainers: DRAFT_MAINTAINERS,
+      cap: DRAFT_CAP,
+    });
+    renderPageWithDraft({ checkGitHubOrg: checkFn });
+
+    await waitFor(() => screen.getByTestId("draft-banner"));
+    fireEvent.click(screen.getByRole("button", { name: /restore draft/i }));
+
+    // The check is debounced — wait for it to fire
+    await waitFor(() => expect(checkFn).toHaveBeenCalledWith(DRAFT_ORG));
+  });
+
+  it("populates the orgId field after restoring the draft", async () => {
+    // Reproduction:
+    //   1. Draft with orgId:"my-org" is in session storage.
+    //   2. User clicks "Restore draft".
+    //   3. The org ID input shows "my-org".
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: DRAFT_ORG,
+      maintainers: DRAFT_MAINTAINERS,
+      cap: DRAFT_CAP,
+    });
+    renderPageWithDraft({ checkGitHubOrg: mockCheckGitHub("found") });
+
+    await waitFor(() => screen.getByTestId("draft-banner"));
+    fireEvent.click(screen.getByRole("button", { name: /restore draft/i }));
+
+    await waitFor(() => {
+      const input = screen.getByLabelText(/github organisation name/i) as HTMLInputElement;
+      expect(input.value).toBe(DRAFT_ORG);
+    });
+  });
+
+  it("enables Next after restoring a draft when GitHub responds 'found'", async () => {
+    // Reproduction:
+    //   1. Draft exists; GitHub confirms the org.
+    //   2. After restore and validation, the Next button should be enabled.
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: DRAFT_ORG,
+      maintainers: DRAFT_MAINTAINERS,
+      cap: DRAFT_CAP,
+    });
+    renderPageWithDraft({ checkGitHubOrg: mockCheckGitHub("found") });
+
+    await waitFor(() => screen.getByTestId("draft-banner"));
+    fireEvent.click(screen.getByRole("button", { name: /restore draft/i }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /next.*maintainers/i }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
+  });
+
+  // ── AC 2: Successful registration clears the draft ───────────────────────
+
+  it("clears the draft from session storage after a successful registration", async () => {
+    // Reproduction:
+    //   1. User fills the form in full (via the helper path below).
+    //   2. POSTs to the API — returns 201.
+    //   3. draft key must be absent from session storage after navigation.
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: "stellar",
+      maintainers: [VALID_STELLAR],
+      cap: 4,
+    });
+    mockFetch({ org_id: "stellar", maintainers: [VALID_STELLAR], cap: 4 }, 201);
+    renderPageWithDraft({ checkGitHubOrg: mockCheckGitHub("found") });
+
+    // Dismiss the banner first so auto-save re-enables
+    await waitFor(() => screen.getByTestId("draft-banner"));
+    fireEvent.click(screen.getByRole("button", { name: /restore draft/i }));
+
+    // Step 1 → 2
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /next.*maintainers/i }).hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /next.*maintainers/i }));
+
+    // Step 2 → 3
+    await waitFor(() => screen.getByRole("heading", { name: /step 2/i }));
+    fireEvent.click(screen.getByRole("button", { name: /next.*cap/i }));
+
+    // Step 3 → 4
+    await waitFor(() => screen.getByRole("heading", { name: /step 3/i }));
+    fireEvent.click(screen.getByRole("button", { name: /next.*review/i }));
+
+    // Submit
+    await waitFor(() => screen.getByRole("heading", { name: /step 4/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /register organisation/i }));
+    });
+
+    await waitFor(() => expect(_nav.fn).toHaveBeenCalledWith("/orgs/stellar"));
+    expect(loadDraft(TEST_NETWORK, TEST_ACCOUNT)).toBeNull();
+  });
+
+  // ── AC 3: Signatures and secrets are excluded ────────────────────────────
+
+  it("never writes apiKey, keyInput, or signature into session storage", async () => {
+    // Reproduction:
+    //   1. User is authenticated (apiKey is in localStorage).
+    //   2. User types an org ID — triggering auto-save.
+    //   3. The session storage value must not contain any of the excluded
+    //      fields, even if they appear on the component's local state.
+
+    // Confirm the DRAFT_EXCLUDED_FIELDS constant lists the expected names
+    expect(DRAFT_EXCLUDED_FIELDS).toContain("apiKey");
+    expect(DRAFT_EXCLUDED_FIELDS).toContain("keyInput");
+    expect(DRAFT_EXCLUDED_FIELDS).toContain("signature");
+
+    renderPageWithDraft({ checkGitHubOrg: mockCheckGitHub("found") });
+
+    // Type something to trigger auto-save
+    const input = screen.getByLabelText(/github organisation name/i);
+    await userEvent.type(input, "stellar");
+    await waitFor(() => expect(screen.getByText(/checking github/i)).toBeTruthy());
+    // Allow the debounce to settle
+    await waitFor(() => expect(screen.getByText(/exists on github/i)).toBeTruthy());
+
+    const rawStored = sessionStorage.getItem(
+      draftStorageKey(TEST_NETWORK, TEST_ACCOUNT),
+    );
+    expect(rawStored).not.toBeNull();
+
+    const stored = JSON.parse(rawStored!);
+    expect(stored).not.toHaveProperty("apiKey");
+    expect(stored).not.toHaveProperty("keyInput");
+    expect(stored).not.toHaveProperty("signature");
+    // Only the allowlisted fields should be present
+    expect(Object.keys(stored).sort()).toEqual(["cap", "maintainers", "orgId"]);
+  });
+
+  it("stores only public fields (orgId, maintainers, cap) in session storage", async () => {
+    // Reproduction:
+    //   1. saveDraft is called with only public fields.
+    //   2. loadDraft returns an object with exactly those three keys.
+    saveDraft(TEST_NETWORK, TEST_ACCOUNT, {
+      orgId: "my-org",
+      maintainers: [VALID_STELLAR],
+      cap: 5,
+    });
+    const draft = loadDraft(TEST_NETWORK, TEST_ACCOUNT);
+    expect(draft).not.toBeNull();
+    expect(draft!.orgId).toBe("my-org");
+    expect(draft!.maintainers).toEqual([VALID_STELLAR]);
+    expect(draft!.cap).toBe(5);
+    // No extra fields
+    expect(Object.keys(draft!).sort()).toEqual(["cap", "maintainers", "orgId"]);
+  });
+
+  // ── Scope: network + account ─────────────────────────────────────────────
+
+  it("scopes drafts to the network+account pair — different accounts don't share drafts", () => {
+    // Reproduction:
+    //   1. Account A saves a draft on TESTNET.
+    //   2. Account B reads: should get null.
+    saveDraft("TESTNET", "account-A", { orgId: "acme", maintainers: [], cap: 3 });
+    expect(loadDraft("TESTNET", "account-B")).toBeNull();
+    expect(loadDraft("MAINNET", "account-A")).toBeNull();
+    expect(loadDraft("TESTNET", "account-A")).not.toBeNull();
+  });
+
+  it("auto-saves the draft scoped to the injected network/account props", async () => {
+    // Reproduction:
+    //   1. Page is rendered with explicit network/account props.
+    //   2. User types an org ID.
+    //   3. The draft should be stored under that scope, not the default one.
+    renderPageWithDraft({ checkGitHubOrg: mockCheckGitHub("found") });
+
+    const input = screen.getByLabelText(/github organisation name/i);
+    await userEvent.type(input, "stellar");
+    await waitFor(() => expect(screen.getByText(/exists on github/i)).toBeTruthy());
+
+    const draft = loadDraft(TEST_NETWORK, TEST_ACCOUNT);
+    expect(draft).not.toBeNull();
+    expect(draft!.orgId).toBe("stellar");
   });
 });
