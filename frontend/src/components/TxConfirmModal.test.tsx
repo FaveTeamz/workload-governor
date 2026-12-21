@@ -396,3 +396,348 @@ describe('TxConfirmModal', () => {
     expect(container).toMatchSnapshot();
   });
 });
+
+// ── Context invalidation ──────────────────────────────────────────────────────
+//
+// Acceptance criteria:
+//   1. An account switch blocks signing the old request.
+//   2. Rebuilding displays the new context.
+//   3. An unchanged session proceeds normally.
+//
+// Reproduction steps:
+//   1. Open the app and connect wallet account A on testnet.
+//   2. Trigger any transaction; the TxConfirmModal opens showing account A / testnet.
+//   3. Without closing the modal, switch to a different Freighter account (account B).
+//      → Expected: modal shows the invalidation banner, Confirm button is disabled.
+//   4. Click "Rebuild transaction".
+//      → Expected: onRebuild callback fires; the caller re-prepares the tx for account B
+//        and calls modal.confirm(newDetails) which shows the updated context.
+//   5. With the same account / network throughout (no switch), confirm fires normally.
+
+describe('TxConfirmModal – context invalidation', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => { document.body.style.overflow = ''; });
+
+  const preparedDetails: TxDetails = {
+    ...defaultDetails,
+    account: 'GABC1111111111111111111111111111111111111111111111111111',
+    network: 'testnet',
+  };
+
+  // ── Criterion 3: unchanged session proceeds normally ─────────────────────
+
+  it('unchanged session: confirm button is enabled and fires _resolve', () => {
+    const _resolve = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+      _resolve,
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={preparedDetails.account}
+        currentNetwork={preparedDetails.network}
+      />
+    );
+
+    const confirmBtn = screen.getByTestId('txmodal-confirm');
+    expect(confirmBtn).not.toBeDisabled();
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+
+    fireEvent.click(confirmBtn);
+    expect(_resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('no invalidation when account and network props are not provided', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(<TxConfirmModal modal={modal} />);
+
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+    expect(screen.getByTestId('txmodal-confirm')).not.toBeDisabled();
+  });
+
+  // ── Criterion 1: account switch blocks signing ───────────────────────────
+
+  it('account switch: shows invalidation banner', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+      />
+    );
+
+    expect(screen.getByTestId('txmodal-invalidated')).toBeTruthy();
+  });
+
+  it('account switch: invalidation banner has role=alert', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+      />
+    );
+
+    const alerts = screen.getAllByRole('alert');
+    const banner = alerts.find(el => el.dataset['testid'] === 'txmodal-invalidated');
+    expect(banner).toBeTruthy();
+  });
+
+  it('account switch: confirm button is disabled', () => {
+    const _resolve = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+      _resolve,
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+        onRebuild={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('txmodal-confirm')).toBeDisabled();
+  });
+
+  it('account switch: clicking disabled confirm does not call _resolve', () => {
+    const _resolve = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+      _resolve,
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+        onRebuild={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('txmodal-confirm'));
+    expect(_resolve).not.toHaveBeenCalled();
+  });
+
+  it('account switch: banner text mentions signing account', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+      />
+    );
+
+    const banner = screen.getByTestId('txmodal-invalidated');
+    expect(banner.textContent).toMatch(/signing account/i);
+  });
+
+  // ── Criterion 1: network switch blocks signing ───────────────────────────
+
+  it('network switch: shows invalidation banner', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={preparedDetails.account}
+        currentNetwork="mainnet"
+      />
+    );
+
+    expect(screen.getByTestId('txmodal-invalidated')).toBeTruthy();
+  });
+
+  it('network switch: confirm button is disabled', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={preparedDetails.account}
+        currentNetwork="mainnet"
+      />
+    );
+
+    expect(screen.getByTestId('txmodal-confirm')).toBeDisabled();
+  });
+
+  it('network switch: banner text mentions network', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={preparedDetails.account}
+        currentNetwork="mainnet"
+      />
+    );
+
+    const banner = screen.getByTestId('txmodal-invalidated');
+    expect(banner.textContent).toMatch(/network/i);
+  });
+
+  it('network comparison is case-insensitive', () => {
+    // details.network = "testnet"; currentNetwork = "TESTNET" → no mismatch
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={preparedDetails.account}
+        currentNetwork="TESTNET"
+      />
+    );
+
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+    expect(screen.getByTestId('txmodal-confirm')).not.toBeDisabled();
+  });
+
+  it('both account and network changed: banner describes both changes', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="mainnet"
+      />
+    );
+
+    const banner = screen.getByTestId('txmodal-invalidated');
+    expect(banner.textContent).toMatch(/signing account and network/i);
+  });
+
+  // ── Criterion 2: rebuild action displays new context ─────────────────────
+
+  it('rebuild button is shown when onRebuild is provided and invalidated', () => {
+    const onRebuild = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+        onRebuild={onRebuild}
+      />
+    );
+
+    expect(screen.getByTestId('txmodal-rebuild')).toBeTruthy();
+  });
+
+  it('rebuild button is not shown when onRebuild is not provided', () => {
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+      />
+    );
+
+    expect(screen.queryByTestId('txmodal-rebuild')).toBeNull();
+  });
+
+  it('rebuild button calls onRebuild when clicked', () => {
+    const onRebuild = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+        onRebuild={onRebuild}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('txmodal-rebuild'));
+    expect(onRebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it('after rebuild with matching context, confirm is re-enabled', () => {
+    const newAccount = 'GDIFFERENT2222222222222222222222222222222222222222222222';
+    const newDetails: TxDetails = {
+      ...preparedDetails,
+      account: newAccount,
+      network: 'testnet',
+    };
+    const modal = makeModal({
+      state: { status: 'confirming', details: newDetails },
+    });
+    // Now currentAccount matches the rebuilt details
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount={newAccount}
+        currentNetwork="testnet"
+      />
+    );
+
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+    expect(screen.getByTestId('txmodal-confirm')).not.toBeDisabled();
+  });
+
+  it('invalidation does not appear when TxDetails has no account field', () => {
+    // details.account is undefined → no account comparison → no invalidation
+    const detailsWithoutAccount: TxDetails = {
+      ...defaultDetails,
+      // account not set
+    };
+    const modal = makeModal({
+      state: { status: 'confirming', details: detailsWithoutAccount },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="testnet"
+      />
+    );
+
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+    expect(screen.getByTestId('txmodal-confirm')).not.toBeDisabled();
+  });
+
+  it('loading state: invalidation banner is hidden even when context differs', () => {
+    // During loading the tx is already being signed — invalidation banner
+    // should not appear on top of the loading state.
+    const modal = makeModal({
+      state: { status: 'loading', details: preparedDetails },
+    });
+    render(
+      <TxConfirmModal
+        modal={modal}
+        currentAccount="GDIFFERENT2222222222222222222222222222222222222222222222"
+        currentNetwork="mainnet"
+      />
+    );
+
+    // The confirm button is disabled for a different reason (isLoading),
+    // but the invalidation banner should not render on top of a loading tx.
+    expect(screen.queryByTestId('txmodal-invalidated')).toBeNull();
+  });
+});

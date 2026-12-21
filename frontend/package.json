@@ -8,12 +8,12 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --config vitest.config.ts",
+    "test": "vitest run --config vitest.config.mts",
     "test:responsive": "playwright test tests/responsive.spec.ts",
     "test:e2e": "playwright test",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "coverage": "vitest run --config vitest.config.ts --coverage"
+    "coverage": "vitest run --config vitest.config.mts --coverage"
   },
   "dependencies": {
     "i18next": "^26.3.6",

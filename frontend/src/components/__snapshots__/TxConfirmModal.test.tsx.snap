@@ -132,7 +132,7 @@ exports[`TxConfirmModal > matches snapshot for confirming state 1`] = `
       <button
         aria-busy="false"
         data-testid="txmodal-confirm"
-        style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: 0.375rem; background: rgb(29, 78, 216); color: rgb(255, 255, 255); cursor: pointer; font-weight: 600;"
+        style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: 0.375rem; background: rgb(29, 78, 216); color: rgb(255, 255, 255); cursor: pointer; font-weight: 600; opacity: 1;"
         type="button"
       >
         Confirm & Sign
@@ -424,7 +424,7 @@ exports[`TxConfirmModal > matches snapshot for loading state 1`] = `
         aria-busy="true"
         data-testid="txmodal-confirm"
         disabled=""
-        style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: 0.375rem; background: rgb(29, 78, 216); color: rgb(255, 255, 255); cursor: not-allowed; font-weight: 600;"
+        style="display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-radius: 0.375rem; background: rgb(29, 78, 216); color: rgb(255, 255, 255); cursor: not-allowed; font-weight: 600; opacity: 1;"
         type="button"
       >
         <span
