@@ -2,8 +2,16 @@
  * useInfiniteOrgIssues — issue #532
  *
  * Paginated variant of useOrgIssues. Fetches issues in pages of PAGE_SIZE
- * from GET /api/orgs/:orgId/issues?limit=&offset= and accumulates them so
+ * from GET /api/orgs/:orgId/issues?limit=&cursor= and accumulates them so
  * the caller can implement infinite scroll without re-fetching previous pages.
+ *
+ * Deduplication: issues are merged by their scoped identity key
+ * `${org_id}:${issue_id}`. When the same issue appears in a later page (e.g.
+ * because new issues shifted pagination boundaries), its position in the
+ * accumulated list is preserved and any changed fields are updated in-place.
+ *
+ * Cursor loop detection: if the server returns a `next_cursor` that has already
+ * been fetched, loading stops to prevent an infinite loop.
  *
  * Usage:
  *   const { issues, loading, hasMore, loadMore, error, globalAppCount,
@@ -19,15 +27,15 @@ export type { IssueStatus, OrgIssue, Difficulty } from './useOrgIssues';
 export const PAGE_SIZE = 20;
 
 export interface UseInfiniteOrgIssuesResult {
-  /** Accumulated issues across all loaded pages */
+  /** Accumulated issues across all loaded pages, deduplicated by org_id+issue_id */
   issues: OrgIssue[];
   /** True while any page is being fetched */
   loading: boolean;
-  /** True once all pages have been loaded */
+  /** True when there are more pages to load */
   hasMore: boolean;
   /** Fetch the next page. No-op when loading or !hasMore. */
   loadMore: () => void;
-  /** Re-fetch from page 0, discarding accumulated state */
+  /** Re-fetch from the first page, discarding accumulated state */
   refresh: () => void;
   error: string | null;
   globalAppCount: number;
@@ -48,6 +56,13 @@ interface RawIssue {
   applicant_count?: number;
 }
 
+/** Shape returned by the paginated issues endpoint */
+interface PageResponse {
+  issues: RawIssue[];
+  /** Opaque token for the next page, or null/absent when there are no more pages */
+  next_cursor: string | null;
+}
+
 interface RawApplication {
   issue_id: string;
 }
@@ -56,27 +71,64 @@ interface RawAssignment {
   issue_id: string;
 }
 
+/** Composite identity key for an issue scoped to its org */
+function issueKey(orgId: string, issueId: string): string {
+  return `${orgId}:${issueId}`;
+}
+
+/**
+ * Merge incoming issues into an existing ordered list.
+ *
+ * Rules:
+ * - Issues already in `prev` retain their position; changed fields are updated.
+ * - Issues not yet seen are appended in arrival order.
+ */
+function mergeIssues(prev: OrgIssue[], incoming: OrgIssue[]): OrgIssue[] {
+  // Build a mutable copy and an index of positions
+  const result = [...prev];
+  const positionMap = new Map<string, number>();
+  for (let i = 0; i < result.length; i++) {
+    positionMap.set(issueKey(result[i].org_id, result[i].issue_id), i);
+  }
+
+  for (const issue of incoming) {
+    const key = issueKey(issue.org_id, issue.issue_id);
+    const existing = positionMap.get(key);
+    if (existing !== undefined) {
+      // Update changed fields in-place, preserving position
+      result[existing] = { ...result[existing], ...issue };
+    } else {
+      positionMap.set(key, result.length);
+      result.push(issue);
+    }
+  }
+
+  return result;
+}
+
 export function useInfiniteOrgIssues(
   apiBase: string,
   orgId: string,
   contributorAddress: string | null,
 ): UseInfiniteOrgIssuesResult {
-  const [issues, setIssues]           = useState<OrgIssue[]>([]);
-  const [loading, setLoading]         = useState(false);
-  const [hasMore, setHasMore]         = useState(true);
-  const [error, setError]             = useState<string | null>(null);
+  const [issues, setIssues]            = useState<OrgIssue[]>([]);
+  const [loading, setLoading]          = useState(false);
+  const [hasMore, setHasMore]          = useState(true);
+  const [error, setError]              = useState<string | null>(null);
   const [globalAppCount, setGlobalApp] = useState(0);
   const [orgAssignCount, setOrgAssign] = useState(0);
 
-  // Track the current offset so loadMore always appends the right slice.
-  const offsetRef = useRef(0);
+  // Cursor for the next page; null means start from the beginning
+  const nextCursorRef = useRef<string | null>(null);
+  // Cursors already fetched — used to detect server-side loops
+  const seenCursorsRef = useRef(new Set<string>());
   // Guard against multiple simultaneous fetches
   const fetchingRef = useRef(false);
 
-  // Pre-fetched contributor state so we don't re-fetch on every page turn.
-  const appliedRef  = useRef(new Set<string>());
-  const assignedRef = useRef(new Set<string>());
-  const statsLoadedRef = useRef(false);
+  // Pre-fetched contributor state so we don't re-fetch on every page turn
+  const appliedRef      = useRef(new Set<string>());
+  const assignedRef     = useRef(new Set<string>());
+  const statsLoadedRef  = useRef(false);
 
   // ── Fetch contributor status once (first page load) ───────────────────────
 
@@ -112,48 +164,67 @@ export function useInfiniteOrgIssues(
 
   // ── Core page fetcher ─────────────────────────────────────────────────────
 
-  const fetchPage = useCallback(async (offset: number) => {
+  const fetchPage = useCallback(async (cursor: string | null, isFirstPage: boolean) => {
     if (fetchingRef.current) return;
     fetchingRef.current = true;
     setLoading(true);
     setError(null);
 
     try {
-      // Fetch contributor state on first page
-      if (offset === 0) {
+      // Fetch contributor state on the first page of each session
+      if (isFirstPage) {
         statsLoadedRef.current = false;
         await fetchContributorState();
       }
 
-      const url = `${apiBase}/orgs/${encodeURIComponent(orgId)}/issues?limit=${PAGE_SIZE}&offset=${offset}`;
+      // Record this cursor as seen before fetching so a repeated cursor is
+      // caught even if the server echoes back the same cursor with new content
+      const cursorKey = cursor ?? '';
+      seenCursorsRef.current.add(cursorKey);
+
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+      if (cursor) params.set('cursor', cursor);
+      const url = `${apiBase}/orgs/${encodeURIComponent(orgId)}/issues?${params.toString()}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`Issues fetch failed: ${res.status}`);
 
-      const rawIssues: RawIssue[] = await res.json();
+      const page: PageResponse = await res.json();
+      const rawIssues = page.issues ?? [];
+      const nextCursor = page.next_cursor ?? null;
 
       // Merge status from contributor state
-      const merged: OrgIssue[] = rawIssues.map((raw) => {
+      const incoming: OrgIssue[] = rawIssues.map((raw) => {
         let status: IssueStatus = 'open';
         if (assignedRef.current.has(raw.issue_id))     status = 'assigned';
         else if (appliedRef.current.has(raw.issue_id)) status = 'applied';
         return {
-          issue_id: raw.issue_id,
-          org_id: raw.org_id,
-          title: raw.title,
+          issue_id:        raw.issue_id,
+          org_id:          raw.org_id,
+          title:           raw.title,
           status,
-          reward_xlm: raw.reward_xlm,
-          created_at: raw.created_at,
-          labels: raw.labels,
-          difficulty: raw.difficulty,
+          reward_xlm:      raw.reward_xlm,
+          created_at:      raw.created_at,
+          labels:          raw.labels,
+          difficulty:      raw.difficulty,
           applicant_count: raw.applicant_count,
         };
       });
 
-      setIssues((prev) => (offset === 0 ? merged : [...prev, ...merged]));
-      offsetRef.current = offset + rawIssues.length;
+      setIssues((prev) => (isFirstPage ? incoming : mergeIssues(prev, incoming)));
 
-      // If fewer results than page size, we've reached the end
-      setHasMore(rawIssues.length === PAGE_SIZE);
+      // Determine whether more pages exist
+      if (!nextCursor) {
+        // Server signalled end of results
+        setHasMore(false);
+        nextCursorRef.current = null;
+      } else if (seenCursorsRef.current.has(nextCursor)) {
+        // We've fetched with this cursor before — stop to prevent a loop
+        setHasMore(false);
+        nextCursorRef.current = null;
+      } else {
+        setHasMore(true);
+        nextCursorRef.current = nextCursor;
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
@@ -165,13 +236,14 @@ export function useInfiniteOrgIssues(
   // ── Initial load + reset when orgId / contributor changes ─────────────────
 
   useEffect(() => {
-    offsetRef.current = 0;
+    nextCursorRef.current = null;
+    seenCursorsRef.current = new Set();
     appliedRef.current = new Set();
     assignedRef.current = new Set();
     statsLoadedRef.current = false;
     setIssues([]);
     setHasMore(true);
-    void fetchPage(0);
+    void fetchPage(null, true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiBase, orgId, contributorAddress]);
 
@@ -179,17 +251,18 @@ export function useInfiniteOrgIssues(
 
   const loadMore = useCallback(() => {
     if (loading || !hasMore || fetchingRef.current) return;
-    void fetchPage(offsetRef.current);
+    void fetchPage(nextCursorRef.current, false);
   }, [loading, hasMore, fetchPage]);
 
   const refresh = useCallback(() => {
-    offsetRef.current = 0;
+    nextCursorRef.current = null;
+    seenCursorsRef.current = new Set();
     appliedRef.current = new Set();
     assignedRef.current = new Set();
     statsLoadedRef.current = false;
     setIssues([]);
     setHasMore(true);
-    void fetchPage(0);
+    void fetchPage(null, true);
   }, [fetchPage]);
 
   function setIssueStatus(issueId: string, status: IssueStatus) {
