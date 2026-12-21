@@ -1,8 +1,8 @@
-import type { Meta, StoryObj } from "@storybook/react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Badge } from "./Badge";
 
 const meta = {
-  title: "Design System/Badge",
+  title: "Design System/Badge Component",
   component: Badge,
   tags: ["autodocs"],
   parameters: {

@@ -36,9 +36,13 @@ permissions:
   security-events: write   # required for SARIF upload
   pull-requests: write     # required to post PR comment
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 1. Rust — cargo audit
   # ──────────────────────────────────────────────────────────────────────
   audit-rust:
@@ -46,6 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 
@@ -137,7 +144,7 @@ jobs:
 
       - name: Upload Rust SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: cargo-audit.sarif
           category: cargo-audit
@@ -150,6 +157,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 
@@ -246,12 +256,12 @@ jobs:
 
       - name: Upload Backend npm SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: npm-audit-backend.sarif
           category: npm-audit-backend
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 3. Frontend — npm audit
   # ──────────────────────────────────────────────────────────────────────
   audit-frontend:
@@ -259,6 +269,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 
@@ -322,12 +335,12 @@ jobs:
 
       - name: Upload Frontend npm SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: npm-audit-frontend.sarif
           category: npm-audit-frontend
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 4. Docker image — Trivy scan (OS-level CVEs)
   # ──────────────────────────────────────────────────────────────────────
   audit-trivy:
@@ -335,6 +348,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.trivy-summary.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
 
@@ -366,7 +382,7 @@ jobs:
           fi
 
       - name: Run Trivy — SARIF output
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: workload-governor:scan
           format: sarif
@@ -397,7 +413,7 @@ jobs:
 
       - name: Upload Trivy SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-results.sarif
           category: trivy-docker
