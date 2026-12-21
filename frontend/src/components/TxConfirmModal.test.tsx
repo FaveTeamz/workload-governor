@@ -4,6 +4,32 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import TxConfirmModal from './TxConfirmModal';
 import type { UseTxModal, TxDetails } from '../hooks/useTxModal';
 
+// ── Wallet context mock ───────────────────────────────────────────────────────
+// TxConfirmModal now reads wallet state via useWalletContext. Provide a stable
+// default and allow per-test overrides via mockWalletContext().
+const mockWallet = {
+  publicKey: 'GABC1234' as string | null,
+  networkMismatch: false,
+  error: null,
+  connecting: false,
+  isInstalled: true,
+  connect: vi.fn(),
+  disconnect: vi.fn(),
+};
+
+vi.mock('../context/WalletContext', () => ({
+  useWalletContext: () => mockWallet,
+}));
+
+function mockWalletContext(overrides: Partial<typeof mockWallet>) {
+  Object.assign(mockWallet, overrides);
+}
+
+function resetWalletContext() {
+  mockWallet.publicKey = 'GABC1234';
+  mockWallet.networkMismatch = false;
+}
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 const defaultDetails: TxDetails = {
@@ -33,6 +59,7 @@ function makeModal(overrides: Partial<UseTxModal> = {}): UseTxModal {
 describe('TxConfirmModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWalletContext();
   });
 
   afterEach(() => {
@@ -407,6 +434,238 @@ describe('TxConfirmModal', () => {
       state: { status: 'error', details: defaultDetails, message: 'Freighter rejected the transaction' },
     });
     const { container } = render(<TxConfirmModal modal={modal} />);
+    expect(container).toMatchSnapshot();
+  });
+});
+
+// ── Account / network invalidation ───────────────────────────────────────────
+//
+// Reproduction steps for the account-switch scenario:
+//   1. Open TxConfirmModal with wallet account "GABC1234" on testnet.
+//   2. While the modal is open, switch the Freighter active account to "GXYZ5678".
+//   3. The modal detects the change and renders the invalidation banner.
+//   4. The "Confirm & Sign" button becomes disabled — signing is blocked.
+//   5. Clicking "Rebuild Transaction" calls close() so the caller can re-invoke
+//      confirm() with a fresh transaction built for the new account.
+//
+// Reproduction steps for the unchanged-session scenario:
+//   1. Open TxConfirmModal with wallet account "GABC1234" on testnet.
+//   2. Do not change account or network.
+//   3. The "Confirm & Sign" button remains enabled — normal flow proceeds.
+
+describe('TxConfirmModal – account/network invalidation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetWalletContext();
+  });
+
+  afterEach(() => {
+    document.body.style.overflow = '';
+  });
+
+  // ── Normal (unchanged) session ────────────────────────────────────────────
+
+  it('unchanged session: confirm button is enabled and no invalidation banner shown', () => {
+    // Wallet stays at publicKey=GABC1234, networkMismatch=false throughout
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    render(<TxConfirmModal modal={modal} />);
+    expect(screen.queryByTestId('txmodal-invalidation-banner')).toBeNull();
+    expect(screen.getByTestId('txmodal-confirm')).not.toBeDisabled();
+  });
+
+  it('unchanged session: confirm button calls _resolve normally', () => {
+    const _resolve = vi.fn();
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+      _resolve,
+    });
+    render(<TxConfirmModal modal={modal} />);
+    fireEvent.click(screen.getByTestId('txmodal-confirm'));
+    expect(_resolve).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Account switch invalidation ───────────────────────────────────────────
+
+  it('account switch: shows invalidation banner with role=alert', () => {
+    // Start with GABC1234, then switch to GXYZ5678
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    // Simulate account switch
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    expect(screen.getByTestId('txmodal-invalidation-banner')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('account switch: invalidation banner contains account-change message', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    const banner = screen.getByTestId('txmodal-invalidation-banner');
+    expect(banner.textContent).toContain('wallet account changed');
+  });
+
+  it('account switch: confirm button is disabled', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    expect(screen.getByTestId('txmodal-confirm')).toBeDisabled();
+  });
+
+  it('account switch: confirm button click does NOT call _resolve', () => {
+    const _resolve = vi.fn();
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+      _resolve,
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    // Button is disabled so click should have no effect
+    fireEvent.click(screen.getByTestId('txmodal-confirm'));
+    expect(_resolve).not.toHaveBeenCalled();
+  });
+
+  it('account switch: Rebuild Transaction button calls close()', () => {
+    const close = vi.fn();
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+      close,
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    fireEvent.click(screen.getByTestId('txmodal-rebuild'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Network change invalidation ───────────────────────────────────────────
+
+  it('network change: shows invalidation banner', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ networkMismatch: true });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    expect(screen.getByTestId('txmodal-invalidation-banner')).toBeTruthy();
+  });
+
+  it('network change: invalidation banner contains network-change message', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ networkMismatch: true });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    const banner = screen.getByTestId('txmodal-invalidation-banner');
+    expect(banner.textContent).toContain('network changed');
+  });
+
+  it('network change: confirm button is disabled', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ networkMismatch: true });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    expect(screen.getByTestId('txmodal-confirm')).toBeDisabled();
+  });
+
+  it('network change: Rebuild Transaction button calls close()', () => {
+    const close = vi.fn();
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+      close,
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ networkMismatch: true });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    fireEvent.click(screen.getByTestId('txmodal-rebuild'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  // ── Both account AND network change ───────────────────────────────────────
+
+  it('both changes: shows combined invalidation message', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678', networkMismatch: true });
+    rerender(<TxConfirmModal modal={modal} />);
+
+    const banner = screen.getByTestId('txmodal-invalidation-banner');
+    expect(banner.textContent).toContain('account and network changed');
+  });
+
+  // ── No false invalidation on disconnected wallet ──────────────────────────
+
+  it('null→null publicKey does not trigger account invalidation', () => {
+    // Modal opened with no wallet connected (publicKey=null)
+    mockWalletContext({ publicKey: null, networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { rerender } = render(<TxConfirmModal modal={modal} />);
+
+    // publicKey stays null — no change
+    rerender(<TxConfirmModal modal={modal} />);
+
+    expect(screen.queryByTestId('txmodal-invalidation-banner')).toBeNull();
+  });
+
+  // ── Snapshot for invalidated state ────────────────────────────────────────
+
+  it('matches snapshot for invalidated state (account switch)', () => {
+    mockWalletContext({ publicKey: 'GABC1234', networkMismatch: false });
+    const modal = makeModal({
+      state: { status: 'confirming', details: defaultDetails },
+    });
+    const { container, rerender } = render(<TxConfirmModal modal={modal} />);
+
+    mockWalletContext({ publicKey: 'GXYZ5678' });
+    rerender(<TxConfirmModal modal={modal} />);
+
     expect(container).toMatchSnapshot();
   });
 });
