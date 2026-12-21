@@ -35,8 +35,8 @@ This prevents a small group of faster developers from monopolizing open-source t
 | `get_org_assignment_count(contributor, org_id)` | Anyone | Query org assignment count |
 | `has_applied(contributor, org_id, issue_id)` | Anyone | Check if application exists |
 | `is_assigned(contributor, org_id, issue_id)` | Anyone | Check if assignment is active |
+| `batch_preview_applications(contributor, org_id, issue_ids)` | Anyone | Batch-check application presence for up to 15 issue IDs; read-only snapshot |
 | `check_consistency(pairs, issue_ids)` | Anyone | Return `(contributor, org_id)` pairs with counter inconsistency |
-| `check_consistency(pairs, issue_ids)` | Anyone | Return (contributor, org_id) pairs with counter inconsistency |
 
 ## Error Codes
 
@@ -53,6 +53,10 @@ This prevents a small group of faster developers from monopolizing open-source t
 | 9 | `ApplicationNotFound` | Application does not exist |
 | 10 | `AssignmentNotFound` | Assignment does not exist |
 | 11 | `AlreadyAssigned` | Issue already has an active assignment |
+| 12 | `CapOutOfRange` | `emergency_set_global_cap` called with `new_cap > 100` |
+| 13 | `CounterInconsistency` | Storage counter and sentinel are out of sync |
+| 14 | `BatchSizeExceeded` | `batch_preview_applications` called with more than 15 issue IDs |
+| 15 | `InvalidOrgCap` | `set_org_cap` called with cap outside `[1, 20]` |
 | 17 | `MaintainerNotFound` | Maintainer not registered for the org (returned by `deregister_maintainer`) |
 
 ## Storage Design

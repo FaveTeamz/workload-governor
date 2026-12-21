@@ -3166,3 +3166,405 @@ proptest! {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// batch_preview_applications — regression tests (Issue: wallet stale-application preview)
+//
+// Acceptance criteria:
+//   AC1 — Mixed active and absent applications are distinguishable in the result vec.
+//   AC2 — Oversized input (> BATCH_PREVIEW_LIMIT) is rejected with BatchSizeExceeded.
+//   AC3 — The function changes no counters and emits no events.
+// ---------------------------------------------------------------------------
+
+/// AC1a — All-present: every issue the contributor applied for returns `true`.
+#[test]
+fn unit_batch_preview_all_present() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batchpv");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+    t.client.apply_for_issue(&contributor, &org, &3u32);
+
+    let ids = svec![&t.env, 1u32, 2u32, 3u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), true);
+    assert_eq!(results.get(1).unwrap(), true);
+    assert_eq!(results.get(2).unwrap(), true);
+}
+
+/// AC1b — All-absent: a contributor with no applications returns all `false`.
+#[test]
+fn unit_batch_preview_all_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batabsnt");
+
+    t.client.initialize(&admin);
+    // No apply_for_issue calls.
+
+    let ids = svec![&t.env, 10u32, 20u32, 30u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), false);
+    assert_eq!(results.get(1).unwrap(), false);
+    assert_eq!(results.get(2).unwrap(), false);
+}
+
+/// AC1c — Mixed: some present, some absent, in a known order that can be verified
+/// index-by-index.
+#[test]
+fn unit_batch_preview_mixed_present_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batmixed");
+
+    t.client.initialize(&admin);
+    // Apply for issues 5 and 7; leave 6 and 8 absent.
+    t.client.apply_for_issue(&contributor, &org, &5u32);
+    t.client.apply_for_issue(&contributor, &org, &7u32);
+
+    // Query order: [5, 6, 7, 8] — expected: [true, false, true, false]
+    let ids = svec![&t.env, 5u32, 6u32, 7u32, 8u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 4);
+    assert_eq!(results.get(0).unwrap(), true,  "issue 5 should be present");
+    assert_eq!(results.get(1).unwrap(), false, "issue 6 should be absent");
+    assert_eq!(results.get(2).unwrap(), true,  "issue 7 should be present");
+    assert_eq!(results.get(3).unwrap(), false, "issue 8 should be absent");
+}
+
+/// AC1d — Order preservation: the result vec mirrors the input order, not insertion order.
+#[test]
+fn unit_batch_preview_respects_input_order() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batorder");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &100u32);
+    t.client.apply_for_issue(&contributor, &org, &200u32);
+
+    // Query in reverse order: [200, 999, 100] — expected: [true, false, true]
+    let ids = svec![&t.env, 200u32, 999u32, 100u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), true,  "200 is at index 0");
+    assert_eq!(results.get(1).unwrap(), false, "999 is absent");
+    assert_eq!(results.get(2).unwrap(), true,  "100 is at index 2");
+}
+
+/// AC1e — Withdrawn application appears as absent in preview.
+/// After withdraw_application, the entry is gone; batch_preview must reflect that.
+#[test]
+fn unit_batch_preview_withdrawn_is_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batwdraw");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &42u32);
+    t.client.withdraw_application(&contributor, &org, &42u32);
+
+    let ids = svec![&t.env, 42u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results.get(0).unwrap(), false, "withdrawn application should be absent");
+}
+
+/// AC1f — Assigned application appears as absent in preview.
+/// assign_issue consumes the application entry, so has_applied becomes false.
+#[test]
+fn unit_batch_preview_assigned_is_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batasgn");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &10u32);
+    t.client.assign_issue(&maintainer, &contributor, &org, &10u32);
+
+    let ids = svec![&t.env, 10u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results.get(0).unwrap(),
+        false,
+        "assigned (consumed) application should be absent from preview"
+    );
+}
+
+/// AC2a — Exactly BATCH_PREVIEW_LIMIT (15) entries is accepted.
+#[test]
+fn unit_batch_preview_at_limit_accepted() {
+    use soroban_sdk::Vec as SorobanVec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batlim");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..15 {
+        ids.push_back(i);
+    }
+
+    // Should not panic
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(results.len(), 15);
+}
+
+/// AC2b — BATCH_PREVIEW_LIMIT + 1 (16) entries is rejected with BatchSizeExceeded (code 14).
+#[test]
+fn unit_batch_preview_oversized_returns_batch_size_exceeded() {
+    use crate::errors::ContractError;
+    use soroban_sdk::{IntoVal, Vec as SorobanVec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batovsz");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..16 {
+        ids.push_back(i);
+    }
+
+    let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(
+        result,
+        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        "16 issue IDs must be rejected with BatchSizeExceeded (code 14)"
+    );
+}
+
+/// AC2c — Large oversized input (100 entries) is also rejected cleanly.
+#[test]
+fn unit_batch_preview_large_oversized_rejected() {
+    use crate::errors::ContractError;
+    use soroban_sdk::{IntoVal, Vec as SorobanVec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batlgovs");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..100 {
+        ids.push_back(i);
+    }
+
+    let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(
+        result,
+        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        "100 issue IDs must be rejected with BatchSizeExceeded"
+    );
+}
+
+/// AC3a — batch_preview_applications does not change the global application counter.
+#[test]
+fn unit_batch_preview_does_not_mutate_global_count() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnocnt");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+
+    let count_before = t.client.get_global_application_count(&contributor);
+
+    let ids = svec![&t.env, 1u32, 2u32, 3u32];
+    let _ = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    let count_after = t.client.get_global_application_count(&contributor);
+    assert_eq!(
+        count_after,
+        count_before,
+        "batch_preview_applications must not change the global application counter"
+    );
+}
+
+/// AC3b — batch_preview_applications emits no events.
+#[test]
+fn unit_batch_preview_emits_no_events() {
+    use soroban_sdk::{testutils::Events, vec as svec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnoevt");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &10u32);
+
+    // Capture event count after setup (initialize + apply produce events).
+    let events_before = t.env.events().all().len();
+
+    let ids = svec![&t.env, 10u32, 99u32];
+    let _ = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    let events_after = t.env.events().all().len();
+    assert_eq!(
+        events_after,
+        events_before,
+        "batch_preview_applications must emit no events"
+    );
+}
+
+/// AC3c — batch_preview_applications does not create application entries for absent issues.
+/// A second call must return the same result, confirming no sentinel was written.
+#[test]
+fn unit_batch_preview_does_not_create_entries() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnocre");
+
+    t.client.initialize(&admin);
+    // Issue 1 is present, issue 99 is absent.
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+
+    let ids = svec![&t.env, 1u32, 99u32];
+
+    // First call
+    let r1 = t.client.batch_preview_applications(&contributor, &org, &ids);
+    // Second call — must return identical results (no side-effects from first call)
+    let r2 = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(r1.get(0).unwrap(), true);
+    assert_eq!(r1.get(1).unwrap(), false);
+    assert_eq!(r2.get(0).unwrap(), true,  "repeated call: issue 1 still present");
+    assert_eq!(r2.get(1).unwrap(), false, "repeated call: issue 99 still absent");
+
+    // Verify the absent issue was not written by the preview
+    assert!(
+        !t.client.has_applied(&contributor, &org, &99u32),
+        "batch_preview must not create an application entry for issue 99"
+    );
+    // Verify the global count is still 1 (only issue 1 was applied)
+    assert_eq!(t.client.get_global_application_count(&contributor), 1);
+}
+
+/// AC3d — batch_preview_applications does not require initialization.
+/// Unlike state-changing functions, this read-only preview works without
+/// require_initialized — the contract may not even be initialized yet, and
+/// absent entries simply return false.
+#[test]
+fn unit_batch_preview_works_without_initialization() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnoinit");
+
+    // No initialize() call.
+    let ids = svec![&t.env, 1u32, 2u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 2);
+    assert_eq!(results.get(0).unwrap(), false);
+    assert_eq!(results.get(1).unwrap(), false);
+}
+
+/// AC1g — Empty input returns an empty vec without error.
+#[test]
+fn unit_batch_preview_empty_input() {
+    use soroban_sdk::Vec as SorobanVec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batempty");
+
+    t.client.initialize(&admin);
+
+    let ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 0, "empty input must return empty result");
+}
+
+/// AC1h — Contributor-isolation: one contributor's applications are invisible
+/// to a preview for a different contributor.
+#[test]
+fn unit_batch_preview_contributor_isolation() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contrib_a = Address::generate(&t.env);
+    let contrib_b = Address::generate(&t.env);
+    let org = t.org("batisolc");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contrib_a, &org, &7u32);
+
+    // Preview for contrib_b — must not see contrib_a's application
+    let ids = svec![&t.env, 7u32];
+    let results = t.client.batch_preview_applications(&contrib_b, &org, &ids);
+
+    assert_eq!(results.get(0).unwrap(), false, "contrib_b has not applied for issue 7");
+}
+
+/// AC1i — Org-isolation: application in org A is invisible when previewing org B.
+#[test]
+fn unit_batch_preview_org_isolation() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org_a = t.org("batisola");
+    let org_b = t.org("batisolb");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org_a, &5u32);
+
+    // Preview for org_b — must not see the org_a application
+    let ids = svec![&t.env, 5u32];
+    let results = t.client.batch_preview_applications(&contributor, &org_b, &ids);
+
+    assert_eq!(results.get(0).unwrap(), false, "org_b has no application for issue 5");
+}

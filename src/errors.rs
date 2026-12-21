@@ -63,6 +63,23 @@ pub enum ContractError {
     /// Discriminant: `12`.
     CapOutOfRange = 12,
 
+    /// The org assignment counter is zero while an assignment sentinel exists, or vice
+    /// versa. Indicates storage corruption that must be investigated.
+    /// Discriminant: `13`.
+    CounterInconsistency = 13,
+
+    /// The `issue_ids` vec passed to `batch_preview_applications` exceeds
+    /// [`storage::BATCH_PREVIEW_LIMIT`]. Callers must split their request into smaller
+    /// chunks.
+    /// Discriminant: `14`.
+    BatchSizeExceeded = 14,
+
+    /// The requested per-org assignment cap is outside the permitted range
+    /// `[ORG_CAP_MIN, ORG_CAP_MAX]`.
+    /// Returned by `set_org_cap`.
+    /// Discriminant: `15`.
+    InvalidOrgCap = 15,
+
     /// The specified maintainer is not registered for the given organisation.
     /// Returned by `deregister_maintainer` when attempting to deregister a maintainer
     /// that was never registered (or was already deregistered).

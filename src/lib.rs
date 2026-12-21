@@ -799,6 +799,64 @@ impl WorkloadGovernor {
         storage::has_assignment(&env, &org_id, issue_id, &contributor)
     }
 
+    /// Returns, for each issue ID in `issue_ids`, whether the contributor currently
+    /// has a pending application for that issue within `org_id`.
+    ///
+    /// Results are returned in the same order as the input `issue_ids` vec. The
+    /// function is **read-only**: it touches no storage counters, creates no entries,
+    /// and emits no events, so calling it cannot affect subsequent operations.
+    ///
+    /// # Snapshot semantics
+    ///
+    /// Each entry is read independently at the current ledger sequence. Because
+    /// application entries are stored in temporary storage with a wave-bounded TTL,
+    /// a result of `true` reflects the ledger state at the moment the transaction
+    /// executes. By the time a wallet uses the result to decide which issues to
+    /// include in a batch signature, one or more entries may have expired or been
+    /// withdrawn. Treat the result as a **best-effort snapshot**, not a guarantee.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Arguments
+    /// * `contributor` – Address whose applications are being previewed.
+    /// * `org_id`      – Organisation to check applications within.
+    /// * `issue_ids`   – Ordered list of issue IDs to probe. Must not exceed
+    ///   [`storage::BATCH_PREVIEW_LIMIT`] (currently 15) elements.
+    ///
+    /// # Returns
+    /// A `Vec<bool>` with length equal to `issue_ids.len()`. Element `i` is `true`
+    /// if a pending application exists for `issue_ids[i]`, `false` otherwise.
+    ///
+    /// # Errors
+    /// * [`ContractError::BatchSizeExceeded`] — `issue_ids.len() > BATCH_PREVIEW_LIMIT`.
+    ///
+    /// # Examples
+    /// ```text
+    /// stellar contract invoke --id <CONTRACT_ID> \
+    ///   --network testnet \
+    ///   -- batch_preview_applications \
+    ///   --contributor <CONTRIBUTOR_ADDRESS> \
+    ///   --org_id my_org \
+    ///   --issue_ids '[1,2,3,42]'
+    /// ```
+    pub fn batch_preview_applications(
+        env: Env,
+        contributor: Address,
+        org_id: Symbol,
+        issue_ids: Vec<u32>,
+    ) -> Vec<bool> {
+        if issue_ids.len() > storage::BATCH_PREVIEW_LIMIT {
+            panic_with_error!(env, ContractError::BatchSizeExceeded);
+        }
+        let mut results: Vec<bool> = Vec::new(&env);
+        for issue_id in issue_ids.iter() {
+            let present = storage::has_app_entry(&env, &contributor, &org_id, issue_id);
+            results.push_back(present);
+        }
+        results
+    }
+
     // -----------------------------------------------------------------------
     // Organization Selector Helper Functions
     // -----------------------------------------------------------------------
