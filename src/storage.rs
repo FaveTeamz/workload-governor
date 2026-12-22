@@ -256,6 +256,34 @@ pub(crate) fn remove_org_assignment_count(
 }
 
 // ---------------------------------------------------------------------------
+// Persistent storage — Signing Threshold
+// ---------------------------------------------------------------------------
+//
+// Key: `symbol_short!("thresh")`
+// Value: `u32`
+//
+// Optional entry. When absent, callers should treat the effective threshold as 1
+// (the single-admin default). The key prefix "thresh" is distinct from all other
+// prefixes — zero collision guarantee.
+
+fn threshold_key() -> Symbol {
+    symbol_short!("thresh")
+}
+
+/// Returns the stored signing threshold, or `1` if no threshold has been set.
+pub(crate) fn get_threshold(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&threshold_key())
+        .unwrap_or(1)
+}
+
+/// Writes the signing threshold to persistent storage.
+pub(crate) fn set_threshold(env: &Env, threshold: u32) {
+    env.storage().persistent().set(&threshold_key(), &threshold);
+}
+
+// ---------------------------------------------------------------------------
 // Persistent storage — Active Assignment Entry
 // ---------------------------------------------------------------------------
 //

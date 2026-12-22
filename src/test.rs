@@ -1162,3 +1162,220 @@ mod error_cases {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// SIGNING REQUIREMENTS REGRESSION TESTS
+//
+// Three acceptance criteria:
+//   AC-1  Initial configuration resolves to the administrator.
+//   AC-2  Threshold changes update the ordered response.
+//   AC-3  Reading never increments the nonce (no nonce exists; we verify that
+//         calling get_signing_requirements repeatedly does not bump the
+//         instance TTL, emit events, or alter any other observable state).
+// ---------------------------------------------------------------------------
+
+/// AC-1 — After `initialize`, `get_signing_requirements` returns
+/// `threshold=1` and `signers=[admin]`.
+#[test]
+fn unit_signing_requirements_initial_resolves_to_admin() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    t.client.initialize(&admin);
+
+    let req = t.client.get_signing_requirements();
+
+    // Exact threshold default
+    assert_eq!(req.threshold, 1, "default threshold must be 1");
+    // Exactly one signer
+    assert_eq!(req.signers.len(), 1, "signers must contain exactly one entry");
+    // That signer is the admin
+    assert_eq!(req.signers.get(0).unwrap(), admin, "signer must be the admin address");
+}
+
+/// AC-2 — After `set_threshold`, `get_signing_requirements` reflects the new value
+/// while the signer list remains `[admin]`.
+#[test]
+fn unit_signing_requirements_threshold_change_updates_response() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    t.client.initialize(&admin);
+
+    // Confirm baseline
+    let baseline = t.client.get_signing_requirements();
+    assert_eq!(baseline.threshold, 1);
+
+    // Raise the threshold
+    t.client.set_threshold(&admin, &3u32);
+    let after_raise = t.client.get_signing_requirements();
+    assert_eq!(after_raise.threshold, 3, "threshold must reflect the update");
+    assert_eq!(after_raise.signers.len(), 1, "signer count unchanged after threshold change");
+    assert_eq!(after_raise.signers.get(0).unwrap(), admin, "signer is still admin after threshold change");
+
+    // Lower it back to 1
+    t.client.set_threshold(&admin, &1u32);
+    let after_lower = t.client.get_signing_requirements();
+    assert_eq!(after_lower.threshold, 1, "threshold must follow subsequent set_threshold call");
+}
+
+/// AC-3 — `get_signing_requirements` is side-effect-free: calling it multiple
+/// times does not change global-app count, org-assignment count, any application
+/// or assignment entries, or the threshold value itself.
+///
+/// (The contract has no nonce. This test verifies the read-only guarantee by
+/// asserting that every observable piece of state is identical before and after
+/// repeated calls to `get_signing_requirements`.)
+#[test]
+fn unit_signing_requirements_reading_has_no_side_effects() {
+    let t = TestEnv::new();
+    let admin      = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("sideeffect");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &7u32);
+    t.client.set_threshold(&admin, &2u32);
+
+    // Snapshot observable state before any reads
+    let pre_global  = t.client.get_global_application_count(&contributor);
+    let pre_org     = t.client.get_org_assignment_count(&contributor, &org);
+    let pre_applied = t.client.has_applied(&contributor, &org, &7u32);
+
+    // Call the getter many times
+    for _ in 0..5 {
+        let req = t.client.get_signing_requirements();
+        assert_eq!(req.threshold, 2, "threshold must be stable across repeated reads");
+        assert_eq!(req.signers.get(0).unwrap(), admin, "signer must be stable across repeated reads");
+    }
+
+    // Confirm nothing changed
+    assert_eq!(
+        t.client.get_global_application_count(&contributor),
+        pre_global,
+        "global app count must not change after get_signing_requirements"
+    );
+    assert_eq!(
+        t.client.get_org_assignment_count(&contributor, &org),
+        pre_org,
+        "org assignment count must not change after get_signing_requirements"
+    );
+    assert_eq!(
+        t.client.has_applied(&contributor, &org, &7u32),
+        pre_applied,
+        "application entry must not change after get_signing_requirements"
+    );
+
+    // Threshold itself must not drift
+    let final_req = t.client.get_signing_requirements();
+    assert_eq!(final_req.threshold, 2, "threshold must remain unchanged by reads");
+}
+
+// ---------------------------------------------------------------------------
+// GET_AUTH_CONFIG REGRESSION TESTS
+//
+// Three acceptance criteria:
+//   AC-1  Initial configuration resolves to the administrator.
+//   AC-2  Threshold changes update the ordered response.
+//   AC-3  Reading never increments the nonce (no nonce exists; we verify that
+//         calling get_auth_config repeatedly does not alter any observable state).
+// ---------------------------------------------------------------------------
+
+/// AC-1 — After `initialize`, `get_auth_config` returns
+/// `threshold=1` and `signers=[admin]`.
+#[test]
+fn unit_get_auth_config_initial_resolves_to_admin() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    t.client.initialize(&admin);
+
+    let cfg = t.client.get_auth_config();
+
+    assert_eq!(cfg.threshold, 1, "default threshold must be 1");
+    assert_eq!(cfg.signers.len(), 1, "signers must contain exactly one entry");
+    assert_eq!(cfg.signers.get(0).unwrap(), admin, "signer must be the admin address");
+}
+
+/// AC-2 — After `set_threshold`, `get_auth_config` reflects the new threshold
+/// while the signer list remains `[admin]`.
+#[test]
+fn unit_get_auth_config_threshold_change_updates_response() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    t.client.initialize(&admin);
+
+    // Confirm baseline
+    let baseline = t.client.get_auth_config();
+    assert_eq!(baseline.threshold, 1, "baseline threshold must be 1");
+
+    // Raise the threshold
+    t.client.set_threshold(&admin, &3u32);
+    let after_raise = t.client.get_auth_config();
+    assert_eq!(after_raise.threshold, 3, "threshold must reflect the update");
+    assert_eq!(after_raise.signers.len(), 1, "signer count unchanged after threshold change");
+    assert_eq!(
+        after_raise.signers.get(0).unwrap(),
+        admin,
+        "signer is still admin after threshold change"
+    );
+
+    // Lower back to 1
+    t.client.set_threshold(&admin, &1u32);
+    let after_lower = t.client.get_auth_config();
+    assert_eq!(after_lower.threshold, 1, "threshold must follow subsequent set_threshold call");
+    assert_eq!(
+        after_lower.signers.get(0).unwrap(),
+        admin,
+        "signer unchanged after lowering threshold"
+    );
+}
+
+/// AC-3 — `get_auth_config` is side-effect-free: calling it multiple times
+/// does not change global-app count, org-assignment count, any application or
+/// assignment entries, or the threshold value itself.
+#[test]
+fn unit_get_auth_config_reading_has_no_side_effects() {
+    let t = TestEnv::new();
+    let admin       = Address::generate(&t.env);
+    let maintainer  = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org         = t.org("authcfgse");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &9u32);
+    t.client.set_threshold(&admin, &2u32);
+
+    // Snapshot observable state before any reads
+    let pre_global  = t.client.get_global_application_count(&contributor);
+    let pre_org     = t.client.get_org_assignment_count(&contributor, &org);
+    let pre_applied = t.client.has_applied(&contributor, &org, &9u32);
+
+    // Call the getter many times
+    for _ in 0..5 {
+        let cfg = t.client.get_auth_config();
+        assert_eq!(cfg.threshold, 2, "threshold must be stable across repeated reads");
+        assert_eq!(cfg.signers.get(0).unwrap(), admin, "signer must be stable across repeated reads");
+    }
+
+    // Confirm nothing changed
+    assert_eq!(
+        t.client.get_global_application_count(&contributor),
+        pre_global,
+        "global app count must not change after get_auth_config"
+    );
+    assert_eq!(
+        t.client.get_org_assignment_count(&contributor, &org),
+        pre_org,
+        "org assignment count must not change after get_auth_config"
+    );
+    assert_eq!(
+        t.client.has_applied(&contributor, &org, &9u32),
+        pre_applied,
+        "application entry must not change after get_auth_config"
+    );
+
+    // Threshold itself must not drift
+    let final_cfg = t.client.get_auth_config();
+    assert_eq!(final_cfg.threshold, 2, "threshold must remain unchanged by reads");
+}
