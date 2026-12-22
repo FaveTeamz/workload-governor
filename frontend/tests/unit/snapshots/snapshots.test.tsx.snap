@@ -1,0 +1,963 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Badge snapshots > error 1`] = `
+<div>
+  <span
+    class="badge badge--error"
+  >
+    Failed
+  </span>
+</div>
+`;
+
+exports[`Badge snapshots > info 1`] = `
+<div>
+  <span
+    class="badge badge--info"
+  >
+    Draft
+  </span>
+</div>
+`;
+
+exports[`Badge snapshots > neutral (default) 1`] = `
+<div>
+  <span
+    class="badge badge--neutral"
+  >
+    Unknown
+  </span>
+</div>
+`;
+
+exports[`Badge snapshots > success 1`] = `
+<div>
+  <span
+    class="badge badge--success"
+  >
+    Completed
+  </span>
+</div>
+`;
+
+exports[`Badge snapshots > warning 1`] = `
+<div>
+  <span
+    class="badge badge--warning"
+  >
+    Pending
+  </span>
+</div>
+`;
+
+exports[`Button snapshots > disabled 1`] = `
+<div>
+  <button
+    class="btn btn-primary"
+    disabled=""
+  >
+    Unavailable
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > ghost 1`] = `
+<div>
+  <button
+    class="btn btn-ghost"
+  >
+    Learn more
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > ghost sm 1`] = `
+<div>
+  <button
+    class="btn btn-ghost btn-sm"
+  >
+    Dismiss
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > primary (default) 1`] = `
+<div>
+  <button
+    class="btn btn-primary"
+  >
+    Submit
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > primary sm 1`] = `
+<div>
+  <button
+    class="btn btn-primary btn-sm"
+  >
+    Save
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > secondary 1`] = `
+<div>
+  <button
+    class="btn btn-secondary"
+  >
+    Cancel
+  </button>
+</div>
+`;
+
+exports[`Button snapshots > secondary sm 1`] = `
+<div>
+  <button
+    class="btn btn-secondary btn-sm"
+  >
+    Edit
+  </button>
+</div>
+`;
+
+exports[`Card snapshots > body only 1`] = `
+<div>
+  <div
+    class="card"
+  >
+    <div
+      class="card__body"
+    >
+      Card body content
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Card snapshots > with custom className 1`] = `
+<div>
+  <div
+    class="card card--highlighted"
+  >
+    <div
+      class="card__body"
+    >
+      Highlighted card
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Card snapshots > with title 1`] = `
+<div>
+  <div
+    class="card"
+  >
+    <div
+      class="card__header"
+    >
+      My Card Title
+    </div>
+    <div
+      class="card__body"
+    >
+      Card body content
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Card snapshots > with title and footer 1`] = `
+<div>
+  <div
+    class="card"
+  >
+    <div
+      class="card__header"
+    >
+      My Card Title
+    </div>
+    <div
+      class="card__body"
+    >
+      Card body content
+    </div>
+    <div
+      class="card__footer"
+    >
+      <button>
+        Action
+      </button>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > 0% (value=0, max=15) 1`] = `
+<div>
+  <div
+    aria-label="Global Applications: 0 of 15"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Global Applications
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="0 of 15"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        0
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        15
+      </span>
+    </div>
+    <div
+      aria-label="Global Applications: 0 of 15"
+      aria-valuemax="15"
+      aria-valuemin="0"
+      aria-valuenow="0"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 0%; background: var(--color-success-500, #22c55e); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > 100% (value=15, max=15) 1`] = `
+<div>
+  <div
+    aria-label="Global Applications: 15 of 15"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Global Applications
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="15 of 15"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        15
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        15
+      </span>
+    </div>
+    <div
+      aria-label="Global Applications: 15 of 15"
+      aria-valuemax="15"
+      aria-valuemin="0"
+      aria-valuenow="15"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 100%; background: var(--color-error-500, #ef4444); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > 50% (value=1, max=2) 1`] = `
+<div>
+  <div
+    aria-label="Global Applications: 1 of 2"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Global Applications
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="1 of 2"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        1
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        2
+      </span>
+    </div>
+    <div
+      aria-label="Global Applications: 1 of 2"
+      aria-valuemax="2"
+      aria-valuemin="0"
+      aria-valuenow="1"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 50%; background: var(--color-success-500, #22c55e); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > custom className 1`] = `
+<div>
+  <div
+    aria-label="Org Assignments: 2 of 4"
+    class="gauge custom-gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Org Assignments
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="2 of 4"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        2
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        4
+      </span>
+    </div>
+    <div
+      aria-label="Org Assignments: 2 of 4"
+      aria-valuemax="4"
+      aria-valuemin="0"
+      aria-valuenow="2"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 50%; background: var(--color-success-500, #22c55e); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > org capacity 1`] = `
+<div>
+  <div
+    aria-label="Org Assignments: 4 of 4"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Org Assignments
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="4 of 4"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        4
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        4
+      </span>
+    </div>
+    <div
+      aria-label="Org Assignments: 4 of 4"
+      aria-valuemax="4"
+      aria-valuemin="0"
+      aria-valuenow="4"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 100%; background: var(--color-error-500, #ef4444); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > warning range (value=10, max=15) 1`] = `
+<div>
+  <div
+    aria-label="Global Applications: 10 of 15"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Global Applications
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="10 of 15"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        10
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        15
+      </span>
+    </div>
+    <div
+      aria-label="Global Applications: 10 of 15"
+      aria-valuemax="15"
+      aria-valuemin="0"
+      aria-valuenow="10"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 66.66666666666666%; background: var(--color-warning-500, #f59e0b); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Gauge snapshots > ~50% realistic (value=7, max=15) 1`] = `
+<div>
+  <div
+    aria-label="Global Applications: 7 of 15"
+    class="gauge"
+  >
+    <div
+      class="gauge__label"
+    >
+      Global Applications
+    </div>
+    <div
+      class="gauge__count"
+    >
+      <span
+        aria-atomic="true"
+        aria-label="7 of 15"
+        aria-live="polite"
+        class="gauge__animated-value"
+      >
+        7
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__separator"
+      >
+        /
+      </span>
+      <span
+        aria-hidden="true"
+        class="gauge__max"
+      >
+        15
+      </span>
+    </div>
+    <div
+      aria-label="Global Applications: 7 of 15"
+      aria-valuemax="15"
+      aria-valuemin="0"
+      aria-valuenow="7"
+      class="gauge__track"
+      role="progressbar"
+    >
+      <div
+        class="gauge__fill"
+        style="width: 46.666666666666664%; background: var(--color-success-500, #22c55e); transition: width 400ms ease-out;"
+      />
+    </div>
+  </div>
+</div>
+`;
+
+exports[`Modal snapshots > closed 1`] = `
+<div>
+  <dialog
+    aria-labelledby="modal-title"
+    class="modal"
+  >
+    <div
+      class="modal__content"
+    >
+      <div
+        class="modal__header"
+      >
+        <h2
+          class="modal__title"
+          id="modal-title"
+        >
+          Confirm Action
+        </h2>
+        <button
+          aria-label="Close"
+          class="modal__close"
+        >
+          ✕
+        </button>
+      </div>
+      <div
+        class="modal__body"
+      >
+        <p>
+          Are you sure you want to proceed?
+        </p>
+      </div>
+    </div>
+  </dialog>
+</div>
+`;
+
+exports[`Modal snapshots > open 1`] = `
+<div>
+  <dialog
+    aria-labelledby="modal-title"
+    class="modal"
+    open=""
+  >
+    <div
+      class="modal__content"
+    >
+      <div
+        class="modal__header"
+      >
+        <h2
+          class="modal__title"
+          id="modal-title"
+        >
+          Confirm Action
+        </h2>
+        <button
+          aria-label="Close"
+          class="modal__close"
+        >
+          ✕
+        </button>
+      </div>
+      <div
+        class="modal__body"
+      >
+        <p>
+          Are you sure you want to proceed?
+        </p>
+      </div>
+    </div>
+  </dialog>
+</div>
+`;
+
+exports[`Modal snapshots > open with footer 1`] = `
+<div>
+  <dialog
+    aria-labelledby="modal-title"
+    class="modal"
+    open=""
+  >
+    <div
+      class="modal__content"
+    >
+      <div
+        class="modal__header"
+      >
+        <h2
+          class="modal__title"
+          id="modal-title"
+        >
+          Delete Item
+        </h2>
+        <button
+          aria-label="Close"
+          class="modal__close"
+        >
+          ✕
+        </button>
+      </div>
+      <div
+        class="modal__body"
+      >
+        <p>
+          This action cannot be undone.
+        </p>
+      </div>
+      <div
+        class="modal__footer"
+      >
+        <button>
+          Cancel
+        </button>
+        <button>
+          Delete
+        </button>
+      </div>
+    </div>
+  </dialog>
+</div>
+`;
+
+exports[`Table snapshots > empty (no rows) 1`] = `
+<div>
+  <div
+    aria-label="Contributors"
+    class="table-wrap"
+    role="region"
+    tabindex="0"
+  >
+    <table
+      class="table"
+    >
+      <caption
+        class="table__caption"
+      >
+        Contributors
+      </caption>
+      <thead>
+        <tr>
+          <th
+            scope="col"
+          >
+            ID
+          </th>
+          <th
+            scope="col"
+          >
+            Name
+          </th>
+          <th
+            scope="col"
+          >
+            Status
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td
+            class="table__empty"
+            colspan="3"
+          >
+            No data
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+`;
+
+exports[`Table snapshots > no caption 1`] = `
+<div>
+  <div
+    class="table-wrap"
+    role="region"
+    tabindex="0"
+  >
+    <table
+      class="table"
+    >
+      <thead>
+        <tr>
+          <th
+            scope="col"
+          >
+            ID
+          </th>
+          <th
+            scope="col"
+          >
+            Name
+          </th>
+          <th
+            scope="col"
+          >
+            Status
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            1
+          </td>
+          <td>
+            Alice
+          </td>
+          <td>
+            active
+          </td>
+        </tr>
+        <tr>
+          <td>
+            2
+          </td>
+          <td>
+            Bob
+          </td>
+          <td>
+            pending
+          </td>
+        </tr>
+        <tr>
+          <td>
+            3
+          </td>
+          <td>
+            Carol
+          </td>
+          <td>
+            inactive
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+`;
+
+exports[`Table snapshots > populated 1`] = `
+<div>
+  <div
+    aria-label="Contributors"
+    class="table-wrap"
+    role="region"
+    tabindex="0"
+  >
+    <table
+      class="table"
+    >
+      <caption
+        class="table__caption"
+      >
+        Contributors
+      </caption>
+      <thead>
+        <tr>
+          <th
+            scope="col"
+          >
+            ID
+          </th>
+          <th
+            scope="col"
+          >
+            Name
+          </th>
+          <th
+            scope="col"
+          >
+            Status
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            1
+          </td>
+          <td>
+            Alice
+          </td>
+          <td>
+            active
+          </td>
+        </tr>
+        <tr>
+          <td>
+            2
+          </td>
+          <td>
+            Bob
+          </td>
+          <td>
+            pending
+          </td>
+        </tr>
+        <tr>
+          <td>
+            3
+          </td>
+          <td>
+            Carol
+          </td>
+          <td>
+            inactive
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+`;
+
+exports[`Table snapshots > populated with custom render 1`] = `
+<div>
+  <div
+    aria-label="Contributors with badges"
+    class="table-wrap"
+    role="region"
+    tabindex="0"
+  >
+    <table
+      class="table"
+    >
+      <caption
+        class="table__caption"
+      >
+        Contributors with badges
+      </caption>
+      <thead>
+        <tr>
+          <th
+            scope="col"
+          >
+            ID
+          </th>
+          <th
+            scope="col"
+          >
+            Name
+          </th>
+          <th
+            scope="col"
+          >
+            Status
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            1
+          </td>
+          <td>
+            Alice
+          </td>
+          <td>
+            <span
+              class="badge badge--success"
+            >
+              active
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            2
+          </td>
+          <td>
+            Bob
+          </td>
+          <td>
+            <span
+              class="badge badge--neutral"
+            >
+              pending
+            </span>
+          </td>
+        </tr>
+        <tr>
+          <td>
+            3
+          </td>
+          <td>
+            Carol
+          </td>
+          <td>
+            <span
+              class="badge badge--neutral"
+            >
+              inactive
+            </span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+`;
