@@ -21,9 +21,30 @@ mod test;
 #[cfg(test)]
 extern crate std;
 
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, contracttype, panic_with_error, Address, BytesN, Env, Symbol};
 
 use crate::errors::ContractError;
+
+/// A compact snapshot of a contributor's status on a single issue within an organisation.
+///
+/// Both flags are read atomically within a single contract invocation so callers
+/// always observe a consistent view — no TOCTOU between `has_applied` and `is_assigned`.
+///
+/// Exactly one of the two flags should be `true` at any given time for a healthy workflow:
+/// - `has_applied == true, is_assigned == false` — pending application
+/// - `has_applied == false, is_assigned == true` — active assignment
+/// - `has_applied == false, is_assigned == false` — no current involvement
+///
+/// Both flags being `true` simultaneously is structurally prevented by the contract:
+/// `assign_issue` removes the application entry before creating the assignment.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IssueStatus {
+    /// `true` if the contributor has a pending application for this issue.
+    pub has_applied: bool,
+    /// `true` if the contributor has an active assignment for this issue.
+    pub is_assigned: bool,
+}
 
 #[contract]
 pub struct WorkloadGovernor;
@@ -535,6 +556,44 @@ impl WorkloadGovernor {
     /// ```
     pub fn is_assigned(env: Env, contributor: Address, org_id: Symbol, issue_id: u32) -> bool {
         storage::has_assignment(&env, &org_id, issue_id, &contributor)
+    }
+
+    /// Returns a consistent snapshot of both contributor flags for a single issue.
+    ///
+    /// Both [`IssueStatus::has_applied`] and [`IssueStatus::is_assigned`] are read
+    /// within a single invocation, so callers always observe an atomic view — there is
+    /// no window between the two checks where the state can change.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Arguments
+    /// * `contributor` – Address to query.
+    /// * `org_id`      – Organisation the issue belongs to.
+    /// * `issue_id`    – Numeric issue identifier.
+    ///
+    /// # Returns
+    /// An [`IssueStatus`] struct where:
+    /// - `has_applied` matches the value returned by [`WorkloadGovernor::has_applied`].
+    /// - `is_assigned` matches the value returned by [`WorkloadGovernor::is_assigned`].
+    ///
+    /// # Examples
+    /// ```text
+    /// stellar contract invoke --id <CONTRACT_ID> \
+    ///   --network testnet \
+    ///   -- get_issue_status \
+    ///   --contributor <CONTRIBUTOR_ADDRESS> --org_id my_org --issue_id 42
+    /// ```
+    pub fn get_issue_status(
+        env: Env,
+        contributor: Address,
+        org_id: Symbol,
+        issue_id: u32,
+    ) -> IssueStatus {
+        IssueStatus {
+            has_applied: storage::has_app_entry(&env, &contributor, &org_id, issue_id),
+            is_assigned: storage::has_assignment(&env, &org_id, issue_id, &contributor),
+        }
     }
 
     // -----------------------------------------------------------------------

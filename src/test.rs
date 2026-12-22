@@ -1162,3 +1162,262 @@ mod error_cases {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// REGRESSION TESTS — get_issue_status
+//
+// Acceptance criteria:
+//   AC-1  Results match both individual getters (has_applied / is_assigned).
+//   AC-2  Assignment and revocation are reflected in the returned struct.
+//   AC-3  Same issue_id across different organizations are independent.
+// ---------------------------------------------------------------------------
+
+/// AC-1a: Fresh state — both flags false, matches individual getters.
+#[test]
+fn unit_get_issue_status_initial_state() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_init");
+
+    t.client.initialize(&admin);
+
+    let status = t.client.get_issue_status(&contributor, &org, &1u32);
+
+    assert!(!status.has_applied,  "has_applied must be false before any apply");
+    assert!(!status.is_assigned,  "is_assigned must be false before any assign");
+
+    // Must agree with the individual getters
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &1u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &1u32));
+}
+
+/// AC-1b: After apply — has_applied true, is_assigned false, matches individual getters.
+#[test]
+fn unit_get_issue_status_after_apply() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_app");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &5u32);
+
+    let status = t.client.get_issue_status(&contributor, &org, &5u32);
+
+    assert!(status.has_applied,  "has_applied must be true after apply");
+    assert!(!status.is_assigned, "is_assigned must be false while only applied");
+
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &5u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &5u32));
+}
+
+/// AC-1c / AC-2a: After assign — has_applied false, is_assigned true; matches getters.
+#[test]
+fn unit_get_issue_status_after_assign() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_asgn");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &10u32);
+    t.client.assign_issue(&maintainer, &contributor, &org, &10u32);
+
+    let status = t.client.get_issue_status(&contributor, &org, &10u32);
+
+    assert!(!status.has_applied, "application entry must be consumed by assign");
+    assert!(status.is_assigned,  "is_assigned must be true after assign");
+
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &10u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &10u32));
+}
+
+/// AC-2b: After complete_assignment — both flags false (slot freed).
+#[test]
+fn unit_get_issue_status_after_complete() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_cmp");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &20u32);
+    t.client.assign_issue(&maintainer, &contributor, &org, &20u32);
+    t.client.complete_assignment(&maintainer, &contributor, &org, &20u32);
+
+    let status = t.client.get_issue_status(&contributor, &org, &20u32);
+
+    assert!(!status.has_applied, "has_applied must be false after completion");
+    assert!(!status.is_assigned, "is_assigned must be false after completion");
+
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &20u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &20u32));
+}
+
+/// AC-2c: After revoke_assignment — both flags false (slot freed).
+#[test]
+fn unit_get_issue_status_after_revoke() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_rvk");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &30u32);
+    t.client.assign_issue(&maintainer, &contributor, &org, &30u32);
+    t.client.revoke_assignment(&maintainer, &contributor, &org, &30u32);
+
+    let status = t.client.get_issue_status(&contributor, &org, &30u32);
+
+    assert!(!status.has_applied, "has_applied must be false after revocation");
+    assert!(!status.is_assigned, "is_assigned must be false after revocation");
+
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &30u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &30u32));
+}
+
+/// AC-2d: After withdraw_application — both flags false.
+#[test]
+fn unit_get_issue_status_after_withdraw() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("iss_wdr");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &7u32);
+    t.client.withdraw_application(&contributor, &org, &7u32);
+
+    let status = t.client.get_issue_status(&contributor, &org, &7u32);
+
+    assert!(!status.has_applied, "has_applied must be false after withdraw");
+    assert!(!status.is_assigned, "is_assigned must be false after withdraw");
+
+    assert_eq!(status.has_applied, t.client.has_applied(&contributor, &org, &7u32));
+    assert_eq!(status.is_assigned, t.client.is_assigned(&contributor, &org, &7u32));
+}
+
+/// AC-3: Same issue_id in two different orgs are fully independent.
+///
+/// org_a: issue 42 is assigned to contributor.
+/// org_b: issue 42 is pending application.
+/// Neither status must bleed into the other org's view.
+#[test]
+fn unit_get_issue_status_org_isolation() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m_a = Address::generate(&t.env);
+    let m_b = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org_a = t.org("iso_a");
+    let org_b = t.org("iso_b");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m_a, &org_a);
+    t.client.register_maintainer(&admin, &m_b, &org_b);
+
+    // org_a: apply then assign issue 42
+    t.client.apply_for_issue(&contributor, &org_a, &42u32);
+    t.client.assign_issue(&m_a, &contributor, &org_a, &42u32);
+
+    // org_b: apply but do NOT assign issue 42
+    t.client.apply_for_issue(&contributor, &org_b, &42u32);
+
+    let status_a = t.client.get_issue_status(&contributor, &org_a, &42u32);
+    let status_b = t.client.get_issue_status(&contributor, &org_b, &42u32);
+
+    // org_a: assigned, not applied
+    assert!(!status_a.has_applied, "org_a: application consumed by assign");
+    assert!(status_a.is_assigned,  "org_a: should be assigned");
+
+    // org_b: pending application, not assigned
+    assert!(status_b.has_applied,  "org_b: should still have pending application");
+    assert!(!status_b.is_assigned, "org_b: should not be assigned");
+
+    // Cross-check with individual getters
+    assert_eq!(status_a.has_applied, t.client.has_applied(&contributor, &org_a, &42u32));
+    assert_eq!(status_a.is_assigned, t.client.is_assigned(&contributor, &org_a, &42u32));
+    assert_eq!(status_b.has_applied, t.client.has_applied(&contributor, &org_b, &42u32));
+    assert_eq!(status_b.is_assigned, t.client.is_assigned(&contributor, &org_b, &42u32));
+}
+
+/// AC-3b: Different contributors on the same (org, issue) are also independent.
+#[test]
+fn unit_get_issue_status_contributor_isolation() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contrib_a = Address::generate(&t.env);
+    let contrib_b = Address::generate(&t.env);
+    let org = t.org("ciso");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+
+    // contrib_a: apply and get assigned to issue 1
+    t.client.apply_for_issue(&contrib_a, &org, &1u32);
+    t.client.assign_issue(&maintainer, &contrib_a, &org, &1u32);
+
+    // contrib_b: only applied for issue 1
+    t.client.apply_for_issue(&contrib_b, &org, &1u32);
+
+    let status_a = t.client.get_issue_status(&contrib_a, &org, &1u32);
+    let status_b = t.client.get_issue_status(&contrib_b, &org, &1u32);
+
+    assert!(!status_a.has_applied, "contrib_a: application consumed");
+    assert!(status_a.is_assigned,  "contrib_a: should be assigned");
+
+    assert!(status_b.has_applied,  "contrib_b: pending application");
+    assert!(!status_b.is_assigned, "contrib_b: should not be assigned");
+}
+
+/// Property-based: get_issue_status always agrees with the individual getters.
+proptest! {
+    #[test]
+    fn prop_get_issue_status_matches_getters(
+        org_name in arb_org_name(),
+        issue_id in 0u32..1000u32,
+    ) {
+        let (_, client, admin, maintainer, contributor, org) = fresh_client(&org_name);
+        client.initialize(&admin);
+        client.register_maintainer(&admin, &maintainer, &org);
+
+        // State 1: nothing
+        {
+            let s = client.get_issue_status(&contributor, &org, &issue_id);
+            prop_assert_eq!(s.has_applied, client.has_applied(&contributor, &org, &issue_id));
+            prop_assert_eq!(s.is_assigned, client.is_assigned(&contributor, &org, &issue_id));
+        }
+
+        // State 2: after apply
+        client.apply_for_issue(&contributor, &org, &issue_id);
+        {
+            let s = client.get_issue_status(&contributor, &org, &issue_id);
+            prop_assert_eq!(s.has_applied, client.has_applied(&contributor, &org, &issue_id));
+            prop_assert_eq!(s.is_assigned, client.is_assigned(&contributor, &org, &issue_id));
+        }
+
+        // State 3: after assign
+        client.assign_issue(&maintainer, &contributor, &org, &issue_id);
+        {
+            let s = client.get_issue_status(&contributor, &org, &issue_id);
+            prop_assert_eq!(s.has_applied, client.has_applied(&contributor, &org, &issue_id));
+            prop_assert_eq!(s.is_assigned, client.is_assigned(&contributor, &org, &issue_id));
+        }
+
+        // State 4: after revoke
+        client.revoke_assignment(&maintainer, &contributor, &org, &issue_id);
+        {
+            let s = client.get_issue_status(&contributor, &org, &issue_id);
+            prop_assert_eq!(s.has_applied, client.has_applied(&contributor, &org, &issue_id));
+            prop_assert_eq!(s.is_assigned, client.is_assigned(&contributor, &org, &issue_id));
+        }
+    }
+}
