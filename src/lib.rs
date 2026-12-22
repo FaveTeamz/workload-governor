@@ -622,6 +622,38 @@ impl WorkloadGovernor {
         count >= storage::GLOBAL_APP_LIMIT
     }
 
+    /// Returns the inclusive `[min, max]` ledger range for application TTL settings.
+    ///
+    /// Administrative clients should validate any proposed `APP_TTL_LEDGERS` value
+    /// against these bounds before submitting a configuration change. A value is
+    /// accepted when `min <= proposed <= max`; anything outside is rejected.
+    ///
+    /// The bounds themselves are compile-time constants and are unaffected by any
+    /// runtime state changes (applying, withdrawing, assigning, completing, etc.).
+    ///
+    /// Current values:
+    /// - `min` = 1 ledger
+    /// - `max` = 535 000 ledgers (Soroban platform cap, ≈ 31 days at 5 s/ledger)
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Arguments
+    /// None.
+    ///
+    /// # Returns
+    /// `(APP_TTL_MIN, APP_TTL_MAX)` as a `(u32, u32)` tuple.
+    ///
+    /// # Examples
+    /// ```text
+    /// stellar contract invoke --id <CONTRACT_ID> \
+    ///   --network testnet \
+    ///   -- get_ttl_bounds
+    /// ```
+    pub fn get_ttl_bounds(_env: Env) -> (u32, u32) {
+        (storage::APP_TTL_MIN, storage::APP_TTL_MAX)
+    }
+
     /// TEST-ONLY: directly seeds an assignment entry to make `AlreadyAssigned` reachable.
     ///
     /// This bypasses the normal `assign_issue` flow so tests can verify error 11.

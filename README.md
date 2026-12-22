@@ -28,6 +28,7 @@ This prevents a small group of faster developers from monopolizing open-source t
 | `get_org_assignment_count(contributor, org_id)` | Anyone | Query org assignment count |
 | `has_applied(contributor, org_id, issue_id)` | Anyone | Check if application exists |
 | `is_assigned(contributor, org_id, issue_id)` | Anyone | Check if assignment is active |
+| `get_ttl_bounds()` | Anyone | Return `(APP_TTL_MIN, APP_TTL_MAX)` in ledgers |
 
 ## Error Codes
 
@@ -57,6 +58,25 @@ This prevents a small group of faster developers from monopolizing open-source t
 | Assignment Entry | Persistent | `("asgn", org_id, issue_id, contributor)` | `bool` |
 
 All six key prefixes are distinct — zero key collision guarantee.
+
+## TTL Configuration
+
+Application entries use a temporary TTL controlled by `APP_TTL_LEDGERS` (currently 17 280 ledgers ≈ 24 h at 5 s/ledger).
+
+Before submitting a configuration change, administrative clients should validate the proposed value against the platform bounds:
+
+```bash
+stellar contract invoke --id <CONTRACT_ID> --network testnet -- get_ttl_bounds
+# returns: (1, 535000)
+```
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `APP_TTL_MIN` | 1 | Minimum accepted TTL (1 ledger) |
+| `APP_TTL_MAX` | 535 000 | Maximum accepted TTL (Soroban platform cap, ≈ 31 days) |
+| `APP_TTL_LEDGERS` | 17 280 | Current operational setting (≈ 24 h) |
+
+A proposed value is valid when `APP_TTL_MIN <= proposed <= APP_TTL_MAX`. The bounds are compile-time constants; they are unaffected by any runtime state changes.
 
 ## Building
 

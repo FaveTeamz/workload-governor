@@ -1162,3 +1162,239 @@ mod error_cases {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// TTL BOUNDS REGRESSION TESTS
+//
+// Three scenarios (matching the acceptance criteria):
+//   A. Both boundary endpoints are accepted as valid TTL values.
+//   B. Values just outside the bounds are rejected.
+//   C. Changing runtime state (apply / withdraw / assign / complete / upgrade)
+//      leaves the reported bounds identical.
+// ---------------------------------------------------------------------------
+
+mod ttl_bounds {
+    use soroban_sdk::{testutils::Address as _, Address, Env, Symbol};
+
+    use crate::{storage, WorkloadGovernor, WorkloadGovernorClient};
+
+    fn setup() -> (WorkloadGovernorClient<'static>, &'static Env) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register_contract(None, WorkloadGovernor);
+        let env: &'static Env = std::boxed::Box::leak(std::boxed::Box::new(env));
+        (WorkloadGovernorClient::new(env, &id), env)
+    }
+
+    fn org(env: &Env, name: &str) -> Symbol {
+        Symbol::new(env, name)
+    }
+
+    // -----------------------------------------------------------------------
+    // A. Both boundary endpoints are valid
+    // -----------------------------------------------------------------------
+
+    /// `get_ttl_bounds` returns `(APP_TTL_MIN, APP_TTL_MAX)` exactly.
+    #[test]
+    fn unit_ttl_bounds_exact_values() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        assert_eq!(min, storage::APP_TTL_MIN, "min must equal APP_TTL_MIN (1)");
+        assert_eq!(max, storage::APP_TTL_MAX, "max must equal APP_TTL_MAX (535_000)");
+    }
+
+    /// The minimum endpoint (APP_TTL_MIN = 1) lies within the reported range.
+    #[test]
+    fn unit_ttl_bounds_min_endpoint_accepted() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        // A proposed value equal to min must satisfy: min <= proposed <= max
+        assert!(
+            min <= storage::APP_TTL_MIN && storage::APP_TTL_MIN <= max,
+            "APP_TTL_MIN ({}) must be accepted by [min={}, max={}]",
+            storage::APP_TTL_MIN,
+            min,
+            max
+        );
+    }
+
+    /// The maximum endpoint (APP_TTL_MAX = 535_000) lies within the reported range.
+    #[test]
+    fn unit_ttl_bounds_max_endpoint_accepted() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        assert!(
+            min <= storage::APP_TTL_MAX && storage::APP_TTL_MAX <= max,
+            "APP_TTL_MAX ({}) must be accepted by [min={}, max={}]",
+            storage::APP_TTL_MAX,
+            min,
+            max
+        );
+    }
+
+    /// The current operational setting (APP_TTL_LEDGERS = 17_280) is within bounds.
+    #[test]
+    fn unit_ttl_bounds_current_ledgers_accepted() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        assert!(
+            min <= storage::APP_TTL_LEDGERS && storage::APP_TTL_LEDGERS <= max,
+            "APP_TTL_LEDGERS ({}) must lie within [min={}, max={}]",
+            storage::APP_TTL_LEDGERS,
+            min,
+            max
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // B. Values outside the bounds are rejected by configuration
+    //
+    // "Rejected" means: a proposed value that does not satisfy
+    //   min <= proposed <= max  must NOT pass the validation check.
+    // We express this as a boolean gate that simulates what an admin client
+    // would do before submitting a config change.
+    // -----------------------------------------------------------------------
+
+    /// A value one below APP_TTL_MIN (i.e. 0) is out-of-bounds.
+    #[test]
+    fn unit_ttl_bounds_below_min_rejected() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        // 0 < APP_TTL_MIN = 1, so this must fail the bounds check.
+        let proposed: u32 = 0;
+        let accepted = proposed >= min && proposed <= max;
+        assert!(!accepted, "proposed={} must be rejected; min={}", proposed, min);
+    }
+
+    /// A value one above APP_TTL_MAX is out-of-bounds.
+    #[test]
+    fn unit_ttl_bounds_above_max_rejected() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        // APP_TTL_MAX + 1 overflows only if max == u32::MAX, which it isn't (535_000).
+        let proposed: u32 = max + 1;
+        let accepted = proposed >= min && proposed <= max;
+        assert!(!accepted, "proposed={} must be rejected; max={}", proposed, max);
+    }
+
+    /// u32::MAX is far above APP_TTL_MAX and must be out-of-bounds.
+    #[test]
+    fn unit_ttl_bounds_u32_max_rejected() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        let proposed: u32 = u32::MAX;
+        let accepted = proposed >= min && proposed <= max;
+        assert!(!accepted, "u32::MAX must be rejected; max={}", max);
+    }
+
+    // -----------------------------------------------------------------------
+    // C. Runtime state changes do not affect the reported bounds
+    // -----------------------------------------------------------------------
+
+    /// Bounds are identical before and after applying for issues.
+    #[test]
+    fn unit_ttl_bounds_stable_after_apply() {
+        let (client, env) = setup();
+        let admin = Address::generate(env);
+        let contributor = Address::generate(env);
+        let o = org(env, "stable1");
+
+        let bounds_before = client.get_ttl_bounds();
+        client.initialize(&admin);
+        client.apply_for_issue(&contributor, &o, &1u32);
+        client.apply_for_issue(&contributor, &o, &2u32);
+        let bounds_after = client.get_ttl_bounds();
+
+        assert_eq!(
+            bounds_before, bounds_after,
+            "bounds must be unchanged after apply_for_issue calls"
+        );
+    }
+
+    /// Bounds are identical before and after a full apply → assign → complete lifecycle.
+    #[test]
+    fn unit_ttl_bounds_stable_after_full_lifecycle() {
+        let (client, env) = setup();
+        let admin = Address::generate(env);
+        let maintainer = Address::generate(env);
+        let contributor = Address::generate(env);
+        let o = org(env, "stable2");
+
+        let bounds_before = client.get_ttl_bounds();
+
+        client.initialize(&admin);
+        client.register_maintainer(&admin, &maintainer, &o);
+        client.apply_for_issue(&contributor, &o, &10u32);
+        client.assign_issue(&maintainer, &contributor, &o, &10u32);
+        client.complete_assignment(&maintainer, &contributor, &o, &10u32);
+
+        // Also exercise withdraw path
+        client.apply_for_issue(&contributor, &o, &20u32);
+        client.withdraw_application(&contributor, &o, &20u32);
+
+        let bounds_after = client.get_ttl_bounds();
+        assert_eq!(
+            bounds_before, bounds_after,
+            "bounds must be unchanged after a full apply/assign/complete/withdraw lifecycle"
+        );
+    }
+
+    /// Bounds are identical before and after a contract upgrade.
+    #[test]
+    fn unit_ttl_bounds_stable_after_upgrade() {
+        let (client, env) = setup();
+        let admin = Address::generate(env);
+
+        let bounds_before = client.get_ttl_bounds();
+
+        client.initialize(&admin);
+        // Re-upload the same minimal WASM (same technique as upgrade state-preservation tests).
+        let wasm_bytes = soroban_sdk::Bytes::from_slice(
+            env,
+            &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00],
+        );
+        let new_hash = env.deployer().upload_contract_wasm(wasm_bytes);
+        client.upgrade(&new_hash);
+
+        let bounds_after = client.get_ttl_bounds();
+        assert_eq!(
+            bounds_before, bounds_after,
+            "bounds must be unchanged after a contract upgrade"
+        );
+    }
+
+    /// `get_ttl_bounds` does not emit any events.
+    #[test]
+    fn unit_ttl_bounds_emits_no_events() {
+        use soroban_sdk::testutils::Events;
+
+        let (client, env) = setup();
+        // Snapshot event count before the query
+        let count_before = env.events().all().len();
+        let _ = client.get_ttl_bounds();
+        let count_after = env.events().all().len();
+        assert_eq!(
+            count_before, count_after,
+            "get_ttl_bounds must not emit any events"
+        );
+    }
+
+    /// `get_ttl_bounds` does not write to storage (idempotent across repeated calls).
+    #[test]
+    fn unit_ttl_bounds_idempotent() {
+        let (client, _) = setup();
+        let first = client.get_ttl_bounds();
+        let second = client.get_ttl_bounds();
+        let third = client.get_ttl_bounds();
+        assert_eq!(first, second, "repeated calls must return identical bounds");
+        assert_eq!(second, third, "repeated calls must return identical bounds");
+    }
+
+    /// min is strictly less than max (sanity: the range is non-empty and non-trivial).
+    #[test]
+    fn unit_ttl_bounds_min_lt_max() {
+        let (client, _) = setup();
+        let (min, max) = client.get_ttl_bounds();
+        assert!(min < max, "min ({}) must be strictly less than max ({})", min, max);
+    }
+}
