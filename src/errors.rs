@@ -57,4 +57,10 @@ pub enum ContractError {
     /// An active assignment already exists for this issue and contributor.
     /// Discriminant: `11`.
     AlreadyAssigned = 11,
+
+    /// The signer list passed to `set_admin_threshold` contains a duplicate address.
+    /// Two addresses are duplicates if they are equal regardless of their positions
+    /// in the list (adjacent or non-adjacent).
+    /// Discriminant: `12`.
+    DuplicateSigner = 12,
 }

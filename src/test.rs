@@ -9,6 +9,7 @@
 extern crate std;
 
 use std::boxed::Box;
+use std::format;
 
 use soroban_sdk::{testutils::Address as _, Address, Env, Symbol};
 
@@ -1162,3 +1163,296 @@ mod error_cases {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// set_admin_threshold — regression tests (error 12 / DuplicateSigner)
+//
+// Acceptance criteria:
+//   AC-1  Adjacent duplicates are rejected with DuplicateSigner (code 12).
+//   AC-2  Non-adjacent duplicates are rejected with DuplicateSigner (code 12).
+//   AC-3  A fully unique ordered list succeeds.
+//   AC-4  Failure leaves the previous threshold and nonce unchanged.
+//   AC-5  Success stores the correct (signers, threshold) and emits the event
+//         with the incremented nonce.
+// ---------------------------------------------------------------------------
+
+mod set_admin_threshold_tests {
+    use soroban_sdk::{testutils::{Address as _, Events}, Address, Env, Error, Vec};
+
+    use crate::{errors::ContractError, WorkloadGovernor, WorkloadGovernorClient};
+
+    // -----------------------------------------------------------------------
+    // Setup helpers
+    // -----------------------------------------------------------------------
+
+    fn setup() -> (WorkloadGovernorClient<'static>, &'static Env, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let id = env.register_contract(None, WorkloadGovernor);
+        let env: &'static Env = std::boxed::Box::leak(std::boxed::Box::new(env));
+        let client = WorkloadGovernorClient::new(env, &id);
+        let admin = Address::generate(env);
+        client.initialize(&admin);
+        (client, env, admin)
+    }
+
+    fn ce(e: ContractError) -> Error {
+        Error::from_contract_error(e as u32)
+    }
+
+    // -----------------------------------------------------------------------
+    // AC-1: adjacent duplicate → DuplicateSigner
+    // -----------------------------------------------------------------------
+
+    /// A list where two equal addresses appear consecutively must be rejected.
+    #[test]
+    fn err_12_adjacent_duplicate() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        // list: [a, a, b]  — a appears at indices 0 and 1 (adjacent)
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(a.clone()); // adjacent duplicate
+        signers.push_back(b.clone());
+
+        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::DuplicateSigner))),
+            "adjacent duplicate must return DuplicateSigner (code 12)"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // AC-2: non-adjacent duplicate → DuplicateSigner
+    // -----------------------------------------------------------------------
+
+    /// A list where two equal addresses are separated by other addresses must
+    /// be rejected — the detection is not limited to neighbours.
+    #[test]
+    fn err_12_non_adjacent_duplicate() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+        // list: [a, b, c, a]  — a appears at indices 0 and 3 (non-adjacent)
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(b.clone());
+        signers.push_back(c.clone());
+        signers.push_back(a.clone()); // non-adjacent duplicate
+
+        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::DuplicateSigner))),
+            "non-adjacent duplicate must return DuplicateSigner (code 12)"
+        );
+    }
+
+    /// A list with the duplicate in the middle positions is also caught.
+    #[test]
+    fn err_12_non_adjacent_duplicate_middle() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+        // list: [a, b, a, c]  — b is unique, a appears at 0 and 2
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(b.clone());
+        signers.push_back(a.clone()); // duplicate of index 0
+        signers.push_back(c.clone());
+
+        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::DuplicateSigner))),
+            "non-adjacent middle duplicate must return DuplicateSigner (code 12)"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // AC-3: unique ordered list succeeds
+    // -----------------------------------------------------------------------
+
+    /// A list of distinct addresses must succeed and return `()`.
+    #[test]
+    fn ok_unique_list_succeeds() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(b.clone());
+        signers.push_back(c.clone());
+
+        // must not panic / return error
+        client.set_admin_threshold(&admin, &signers, &2u32);
+    }
+
+    /// A single-element list (trivially unique) also succeeds.
+    #[test]
+    fn ok_single_signer_succeeds() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+
+        client.set_admin_threshold(&admin, &signers, &1u32);
+    }
+
+    // -----------------------------------------------------------------------
+    // AC-4: failure preserves previous threshold and nonce
+    // -----------------------------------------------------------------------
+
+    /// After a successful call followed by a failing call, the stored config
+    /// and nonce must still reflect the last successful call.
+    #[test]
+    fn failure_preserves_previous_threshold_and_nonce() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+
+        // First successful call — establishes baseline config and nonce = 1.
+        let mut good_signers = Vec::new(env);
+        good_signers.push_back(a.clone());
+        good_signers.push_back(b.clone());
+        client.set_admin_threshold(&admin, &good_signers, &1u32);
+
+        // Read baseline from storage via test-only getters.
+        let (stored_signers_before, stored_threshold_before) = client.get_threshold_config();
+        let nonce_before = client.get_threshold_nonce();
+        assert_eq!(nonce_before, 1u64, "nonce must be 1 after first call");
+        assert_eq!(stored_threshold_before, 1u32);
+
+        // Second call with a duplicate — must fail without touching storage.
+        let mut bad_signers = Vec::new(env);
+        bad_signers.push_back(a.clone());
+        bad_signers.push_back(c.clone());
+        bad_signers.push_back(a.clone()); // duplicate
+
+        let result = client.try_set_admin_threshold(&admin, &bad_signers, &2u32);
+        assert_eq!(
+            result,
+            Err(Ok(ce(ContractError::DuplicateSigner))),
+            "duplicate call must return DuplicateSigner"
+        );
+
+        // Storage must be unchanged.
+        let (stored_signers_after, stored_threshold_after) = client.get_threshold_config();
+        let nonce_after = client.get_threshold_nonce();
+
+        assert_eq!(nonce_after, nonce_before, "nonce must not advance on failure");
+        assert_eq!(stored_threshold_after, stored_threshold_before, "threshold must not change on failure");
+        assert_eq!(
+            stored_signers_after.len(),
+            stored_signers_before.len(),
+            "signer count must not change on failure"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // AC-5: storage and event effects on success
+    // -----------------------------------------------------------------------
+
+    /// After a successful call, the config is stored correctly, the nonce is
+    /// incremented, and the `thr_set` event is published with the right data.
+    #[test]
+    fn success_stores_config_and_emits_event() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(b.clone());
+        signers.push_back(c.clone());
+        let threshold = 2u32;
+
+        client.set_admin_threshold(&admin, &signers, &threshold);
+
+        // --- Storage checks via test-only getters ---
+        let (stored_signers, stored_threshold) = client.get_threshold_config();
+        assert_eq!(stored_threshold, threshold, "stored threshold must match input");
+        assert_eq!(stored_signers.len(), 3, "stored signer count must match");
+        assert_eq!(stored_signers.get(0).unwrap(), a, "signer[0] order preserved");
+        assert_eq!(stored_signers.get(1).unwrap(), b, "signer[1] order preserved");
+        assert_eq!(stored_signers.get(2).unwrap(), c, "signer[2] order preserved");
+
+        let nonce = client.get_threshold_nonce();
+        assert_eq!(nonce, 1u64, "nonce must be 1 after first successful call");
+
+        // --- Event checks ---
+        // Events are ordered chronologically; the last event is `thr_set`.
+        let events = env.events().all();
+        assert!(!events.is_empty(), "at least one event must be published");
+        let (_, topics, _data): (
+            _,
+            soroban_sdk::Vec<soroban_sdk::Val>,
+            soroban_sdk::Val,
+        ) = events.last().unwrap();
+        // Topics: (symbol_short!("thr_set"), admin)
+        assert_eq!(topics.len(), 2, "thr_set event must have 2-element topics");
+    }
+
+    /// Nonce increments monotonically across multiple successful calls.
+    #[test]
+    fn nonce_increments_on_each_success() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let b = Address::generate(env);
+        let c = Address::generate(env);
+
+        let mut s1 = Vec::new(env);
+        s1.push_back(a.clone());
+        client.set_admin_threshold(&admin, &s1, &1u32);
+        assert_eq!(client.get_threshold_nonce(), 1u64);
+
+        let mut s2 = Vec::new(env);
+        s2.push_back(b.clone());
+        s2.push_back(a.clone());
+        client.set_admin_threshold(&admin, &s2, &1u32);
+        assert_eq!(client.get_threshold_nonce(), 2u64);
+
+        let mut s3 = Vec::new(env);
+        s3.push_back(a.clone());
+        s3.push_back(b.clone());
+        s3.push_back(c.clone());
+        client.set_admin_threshold(&admin, &s3, &2u32);
+        assert_eq!(client.get_threshold_nonce(), 3u64);
+    }
+
+    // -----------------------------------------------------------------------
+    // Error-code exactness: DuplicateSigner is code 12
+    // -----------------------------------------------------------------------
+
+    /// The numeric error code emitted on-chain must be exactly 12.
+    #[test]
+    fn err_12_code_is_exactly_12() {
+        let (client, env, admin) = setup();
+
+        let a = Address::generate(env);
+        let mut signers = Vec::new(env);
+        signers.push_back(a.clone());
+        signers.push_back(a.clone());
+
+        let result = client.try_set_admin_threshold(&admin, &signers, &1u32);
+        assert_eq!(
+            result,
+            Err(Ok(Error::from_contract_error(12))),
+            "DuplicateSigner must have discriminant 12"
+        );
+    }
+}

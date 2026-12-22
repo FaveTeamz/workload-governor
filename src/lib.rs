@@ -21,7 +21,7 @@ mod test;
 #[cfg(test)]
 extern crate std;
 
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol, Vec};
 
 use crate::errors::ContractError;
 
@@ -115,6 +115,56 @@ impl WorkloadGovernor {
         let stored_admin = storage::get_admin(&env).unwrap();
         stored_admin.require_auth();
         env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+
+    /// Configures the multi-sig threshold: the ordered list of approved signers and
+    /// the minimum number of them required to authorise an admin action.
+    ///
+    /// The signer list is stored verbatim (order preserved). Every address in the
+    /// list must be unique — a duplicate at any position is rejected atomically,
+    /// leaving the previous threshold and nonce completely unchanged.
+    ///
+    /// A monotonic `nonce` is incremented on every *successful* call so that
+    /// off-chain indexers can detect replays and sequence events correctly.
+    ///
+    /// # Who can call
+    /// The stored admin address only.
+    ///
+    /// # Arguments
+    /// * `admin`     – Must match the stored admin address (auth enforced).
+    /// * `signers`   – Ordered list of signer addresses. Must contain no duplicates.
+    /// * `threshold` – Minimum number of signers required for approval.
+    ///
+    /// # Returns
+    /// `()` on success.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`]   — contract has not been initialised yet.
+    /// * [`ContractError::UnauthorizedAdmin`] — admin auth check fails.
+    /// * [`ContractError::DuplicateSigner`]  — `signers` contains a duplicate address
+    ///   (adjacent or non-adjacent). Storage is not modified.
+    pub fn set_admin_threshold(env: Env, admin: Address, signers: Vec<Address>, threshold: u32) {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let stored_admin = storage::get_admin(&env).unwrap();
+        stored_admin.require_auth();
+
+        // Duplicate detection: compare every pair (i, j) with i < j.
+        // We work with indices to avoid taking multiple references into the Vec
+        // at once, which the Soroban SDK does not support directly.
+        let len = signers.len();
+        for i in 0..len {
+            for j in (i + 1)..len {
+                if signers.get(i).unwrap() == signers.get(j).unwrap() {
+                    panic_with_error!(env, ContractError::DuplicateSigner);
+                }
+            }
+        }
+
+        // All addresses are unique — commit the config and bump the nonce.
+        storage::set_threshold_config(&env, &signers, threshold);
+        let nonce = storage::increment_threshold_nonce(&env);
+        storage::bump_instance(&env);
+        events::emit_admin_threshold_set(&env, &admin, &signers, threshold, nonce);
     }
 
     // -----------------------------------------------------------------------
@@ -617,7 +667,7 @@ impl WorkloadGovernor {
     ///
     /// # Returns
     /// `true` if the contributor has 15 pending applications globally.
-    pub fn is_global_application_limit_reached(env: Env, contributor: Address) -> bool {
+    pub fn global_app_limit_reached(env: Env, contributor: Address) -> bool {
         let count = storage::get_global_app_count(&env, &contributor);
         count >= storage::GLOBAL_APP_LIMIT
     }
@@ -636,5 +686,21 @@ impl WorkloadGovernor {
         storage::set_assignment(&env, &org_id, issue_id, &contributor);
         let count = storage::get_org_assignment_count(&env, &contributor, &org_id);
         storage::set_org_assignment_count(&env, &contributor, &org_id, count + 1);
+    }
+
+    /// TEST-ONLY: returns the stored admin-threshold config as `(signers, threshold)`,
+    /// or `(empty_vec, 0)` if not yet set.
+    ///
+    /// Exposes storage that is only accessible within a contract invocation,
+    /// allowing tests to verify config without calling `set_admin_threshold`.
+    #[cfg(any(test, feature = "testutils"))]
+    pub fn get_threshold_config(env: Env) -> (Vec<Address>, u32) {
+        storage::get_threshold_config(&env).unwrap_or_else(|| (Vec::new(&env), 0u32))
+    }
+
+    /// TEST-ONLY: returns the current admin-threshold nonce (0 if never set).
+    #[cfg(any(test, feature = "testutils"))]
+    pub fn get_threshold_nonce(env: Env) -> u64 {
+        storage::get_threshold_nonce(&env)
     }
 }

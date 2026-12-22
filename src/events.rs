@@ -108,3 +108,22 @@ pub(crate) fn emit_assignment_revoked(
     let data = (maintainer.clone(), contributor.clone(), org_id.clone(), issue_id);
     env.events().publish(topics, data);
 }
+
+/// Emitted by `set_admin_threshold`.
+///
+/// topics: `(symbol_short!("thr_set"), admin)`
+/// data:   `(signers, threshold, nonce)`
+///
+/// `nonce` is the monotonically increasing call counter that lets off-chain
+/// observers detect replays and order events correctly.
+pub(crate) fn emit_admin_threshold_set(
+    env: &Env,
+    admin: &Address,
+    signers: &soroban_sdk::Vec<Address>,
+    threshold: u32,
+    nonce: u64,
+) {
+    let topics = (symbol_short!("thr_set"), admin.clone());
+    let data = (signers.clone(), threshold, nonce);
+    env.events().publish(topics, data);
+}
