@@ -17,6 +17,31 @@ describe("Toast accessibility and timing", () => {
     vi.useRealTimers();
   });
 
+  it("coalesces repeated notices while keeping separate operations dismissible", () => {
+    function RepeatedToastHarness() {
+      const { add } = useToast();
+      return (
+        <>
+          <button onClick={() => add("Saved", "success", { operationId: "profile-save" })}>
+            Save again
+          </button>
+          <button onClick={() => add("Saved", "success", { operationId: "settings-save" })}>
+            Save settings
+          </button>
+        </>
+      );
+    }
+
+    render(<ToastProvider><RepeatedToastHarness /></ToastProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Save again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    const notifications = screen.getAllByRole("status");
+    expect(notifications).toHaveLength(2);
+    expect(notifications[0]).toHaveTextContent("×2");
+  });
+
   it("dismisses the focused toast with Escape", () => {
     render(
       <ToastProvider>

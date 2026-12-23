@@ -4,12 +4,14 @@ import { useFocusTrap } from '../hooks/useFocusTrap'
 export interface ModalProps {
   open:        boolean
   title:       string
+  descriptionId?: string
+  className?: string
   onClose:     () => void
   children:    ReactNode
   footer?:     ReactNode
 }
 
-export function Modal({ open, title, onClose, children, footer }: ModalProps) {
+export function Modal({ open, title, descriptionId, className, onClose, children, footer }: ModalProps) {
   const dialogRef  = useRef<HTMLDialogElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
@@ -32,8 +34,9 @@ export function Modal({ open, title, onClose, children, footer }: ModalProps) {
   return (
     <dialog
       ref={dialogRef}
-      className="modal"
+      className={`modal ${className ?? ''}`.trim()}
       aria-labelledby="modal-title"
+      aria-describedby={descriptionId}
       onClick={handleClick}
       onKeyDown={e => e.key === 'Escape' && onClose()}
     >

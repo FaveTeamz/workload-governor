@@ -972,6 +972,58 @@ a, button, input, select, textarea {
   margin-bottom: -8px;
 }
 
+/* Resumable step overview (#1538). Completed steps stay reviewable while
+   future steps expose their prerequisite instead of appearing unavailable. */
+.onboarding-dialog {
+  width: min(620px, 92vw);
+  max-height: min(88vh, 760px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+}
+
+.onboarding-steps li { min-width: 0; }
+
+.onboarding-step-link {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  padding: 8px;
+  color: var(--color-text);
+  text-align: left;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.onboarding-step-link:not(:disabled) { cursor: pointer; }
+.onboarding-step-link:disabled { opacity: .72; cursor: not-allowed; }
+.onboarding-step-link.active { border-color: var(--color-primary); }
+.onboarding-step-link.done .step-dot { background: var(--color-complete); }
+.onboarding-step-name { min-width: 0; overflow-wrap: anywhere; }
+.onboarding-step-state { color: var(--color-muted); font-size: var(--text-xs); }
+.onboarding-step-prerequisite {
+  margin: 4px 8px 0 !important;
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 480px) {
+  .onboarding-dialog { padding: 28px 20px; }
+  .onboarding-steps { grid-template-columns: 1fr; }
+  .onboarding-actions > button { min-height: 44px; }
+}
+
 .onboarding-input {
   background: var(--color-bg);
   border: 1px solid var(--color-border);
@@ -1131,9 +1183,42 @@ a, button, input, select, textarea {
 }
 .toast-success { background: #166534; border: 1px solid var(--color-complete); }
 .toast-error   { background: #7f1d1d; border: 1px solid var(--color-revoke); }
+.toast-warning { background: #78350f; border: 1px solid var(--color-warning-500); }
 .toast-info    { background: #1e3a5f; border: 1px solid var(--color-primary); }
 .toast-pending { background: #1e293b; border: 1px solid var(--color-muted); }
-.toast span { flex: 1; }
+.toast-message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-repeat-count { white-space: nowrap; font-size: .8em; opacity: .9; }
+
+.withdraw-modal__context {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+}
+.modal--withdraw .modal__content {
+  width: min(560px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.modal--withdraw .modal__title { overflow-wrap: anywhere; }
+.withdraw-modal__context dt {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  margin-bottom: 4px;
+}
+.withdraw-modal__context dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.withdraw-modal__context dd strong { min-width: 0; overflow-wrap: anywhere; }
+.withdraw-modal__issue-number { font-variant-numeric: tabular-nums; }
 
 /* Spinner for pending toasts */
 .toast-spinner {
