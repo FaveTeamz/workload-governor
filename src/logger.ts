@@ -5,13 +5,22 @@ import { AsyncLocalStorage } from 'async_hooks';
 
 const requestContext = new AsyncLocalStorage<{ requestId: string }>();
 
+const isDev = process.env['NODE_ENV'] !== 'production';
+
 const logger = pino({
+  level: process.env['LOG_LEVEL'] ?? (isDev ? 'debug' : 'info'),
   mixin() {
     const context = requestContext.getStore();
     return context ? { requestId: context.requestId } : {};
   },
   redact: {
     paths: [
+      'authorization',
+      'headers.authorization',
+      'api_key',
+      '*.api_key',
+      'private_key',
+      '*.private_key',
       'req.headers.authorization',
       'req.headers["x-api-key"]',
       'req.headers.cookie',
@@ -106,12 +115,25 @@ export function correlationIdMiddleware(
   res: Response,
   next: NextFunction,
 ): void {
-  const incomingRequestId = req.get('X-Request-ID');
-  const requestId = incomingRequestId && /^[\x21-\x7e]{1,128}$/.test(incomingRequestId)
-    ? incomingRequestId
+  // Honour a client-supplied trace ID: X-Correlation-Id first (PR #493
+  // convention), then X-Request-ID. Anything outside printable ASCII or
+  // longer than 128 chars is rejected and a fresh UUID is minted instead.
+  const header = (name: string): string | undefined => {
+    if (typeof req.get === 'function') {
+      return req.get(name) ?? undefined;
+    }
+    const raw = req.headers[name.toLowerCase()];
+    return Array.isArray(raw) ? raw[0] : raw;
+  };
+  const incomingCorrelationId = header('X-Correlation-Id');
+  const incomingRequestId = header('X-Request-ID');
+  const candidate = incomingCorrelationId ?? incomingRequestId;
+  const requestId = candidate && /^[\x21-\x7e]{1,128}$/.test(candidate)
+    ? candidate
     : uuidv4();
 
   req.correlationId = requestId;
+  res.setHeader('X-Correlation-Id', requestId);
   res.setHeader('X-Request-ID', requestId);
 
   const startTime = Date.now();
