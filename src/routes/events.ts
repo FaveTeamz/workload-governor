@@ -86,11 +86,17 @@ router.get('/', async (req: Request, res: Response) => {
   const event_type = parseQueryValue(query.event_type);
   const start_date = parseQueryValue(query.start_date);
   const end_date = parseQueryValue(query.end_date);
+  const repeatedPagination = Array.isArray(query.page) || Array.isArray(query.limit);
   if (
     rawPage === null || rawLimit === null || rawCursor === null || org_id === null ||
     contributor === null || event_type === null || start_date === null || end_date === null
   ) {
-    res.status(400).json({ error: 'invalid_query', message: 'query parameters must not be repeated' });
+    res.status(400).json({
+      error: repeatedPagination ? 'invalid_pagination' : 'invalid_query',
+      message: repeatedPagination
+        ? 'page and limit must not be repeated'
+        : 'query parameters must not be repeated',
+    });
     return;
   }
 

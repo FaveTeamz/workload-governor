@@ -102,11 +102,12 @@ fn test_initialize_event_3_topic_schema() {
     let (_, topics, _): (_, Vec<Val>, Val) = all
         .iter()
         .find(|(_, topics, _): &(_, Vec<Val>, Val)| {
-            if let Ok(t0) = topics.get(0).unwrap().try_into_val(env) {
-                t0 == init_sym
-            } else {
-                false
-            }
+            let topic0 = topics.get(0).unwrap();
+            let t0: soroban_sdk::Symbol = match TryIntoVal::try_into_val(&topic0, env) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            t0 == init_sym
         })
         .expect("must find a WG-namespaced event after initialize");
 

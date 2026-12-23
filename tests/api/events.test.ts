@@ -8,6 +8,26 @@ jest.mock('../../src/db', () => ({
   healthCheck: jest.fn(),
 }));
 
+// The API-key middleware consults Redis for anonymous IP rate limiting before
+// any /api route runs. Without a mock, ioredis would try to reach a real
+// server and leave every supertest request pending until the Jest timeout.
+jest.mock('../../src/services/redis', () => ({
+  __esModule: true,
+  default: {
+    incr: jest.fn().mockResolvedValue(1),
+    expire: jest.fn().mockResolvedValue(1),
+    ttl: jest.fn().mockResolvedValue(60),
+    on: jest.fn(),
+    quit: jest.fn().mockResolvedValue(undefined),
+    disconnect: jest.fn(),
+  },
+  getCache: jest.fn().mockResolvedValue(null),
+  setCache: jest.fn().mockResolvedValue(undefined),
+  invalidateCache: jest.fn().mockResolvedValue(undefined),
+  getMetrics: jest.fn().mockReturnValue({ hits: 0, misses: 0, sets: 0, invalidations: 0 }),
+  closeRedis: jest.fn().mockResolvedValue(undefined),
+}));
+
 import { createApp } from '../../src/app';
 
 const app = createApp();

@@ -191,17 +191,39 @@ export function runQuery(sql: string, params: unknown[] = []): { rows: Row[] } {
   }
 
   // ---- SELECT * / SELECT col,... ----
-  // Capture: SELECT <cols> FROM <table> [WHERE <cond>] [ORDER BY ...] [LIMIT $n [OFFSET $m]]
-  m = s.match(/^SELECT (.+?) FROM (\w+)(?:\s+WHERE (.+?))?(?:\s+ORDER BY (.+?)\s+LIMIT)?(?:\s+LIMIT \$(\d+)(?:\s+OFFSET \$(\d+))?)?$/i);
+  // Tolerant parser: peel trailing LIMIT/OFFSET, then ORDER BY, then WHERE,
+  // so projections with aliases and ORDER BY clauses containing commas and
+  // DESC keywords (including cursor predicates with parentheses) all resolve.
+  m = s.match(/^SELECT (.+?) FROM (\w+)(.*)$/i);
   if (m) {
-    const [, selectClause, tableName, where, orderClause, limitIdx, offsetIdx] = m;
+    const [, selectClause, tableName, tailRaw] = m;
+    let tail = tailRaw ?? '';
+
+    let orderClause: string | undefined;
+    let limitIdx: string | undefined;
+    let offsetIdx: string | undefined;
+
+    const limOff = tail.match(/\s+LIMIT\s+\$(\d+)(?:\s+OFFSET\s+\$(\d+))?$/i);
+    if (limOff) {
+      limitIdx = limOff[1];
+      offsetIdx = limOff[2];
+      tail = tail.slice(0, tail.length - limOff[0].length);
+    }
+    const ord = tail.match(/\s+ORDER BY\s+(.+)$/i);
+    if (ord) {
+      orderClause = ord[1];
+      tail = tail.slice(0, tail.length - ord[0].length);
+    }
+    const wh = tail.match(/\s+WHERE\s+(.+)$/i);
+    const where = wh ? wh[1] : undefined;
+
     let rows = filterRows(tbl(tableName), where, params);
     if (orderClause) {
       const orderFields = orderClause.split(',').map((field) => {
         const [, column, direction] = field.trim().match(/^(\w+)(?:\s+(ASC|DESC))?$/i) ?? [];
         return { column, descending: direction?.toUpperCase() === 'DESC' };
       });
-      rows.sort((left, right) => {
+      rows = rows.slice().sort((left, right) => {
         for (const { column, descending } of orderFields) {
           const a = left[column];
           const b = right[column];
