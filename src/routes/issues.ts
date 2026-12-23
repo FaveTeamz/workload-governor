@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
-import { getCached, setCached } from '../cache';
+import { getOrLoadCached } from '../cache';
 import { validateQuery, validateBody, validateOrgIdParam } from '../middleware/validation';
-import { issueQuerySchema, bulkRegisterIssuesSchema, BulkRegisterIssuesInput } from '../schemas/issues';
+import { issueQuerySchema, bulkRegisterIssuesSchema, BulkRegisterIssuesInput, bulkIssueLookupSchema, BulkIssueLookupInput } from '../schemas/issues';
+import { getIssuesByIds } from '../services/bulkIssueLookup';
 
 const router = Router();
 
@@ -130,6 +131,24 @@ export interface IssueDetailResponse {
 
 const CACHE_TTL_SECONDS = 30;
 
+// POST /api/issues/:org_id/bulk-lookup
+// Duplicates are preserved in the response order; missing IDs have issue:null.
+router.post('/:org_id/bulk-lookup', validateBody(bulkIssueLookupSchema), async (req: Request, res: Response) => {
+  const { org_id } = req.params;
+  const { issue_ids } = req.body as BulkIssueLookupInput;
+  try {
+    const issues = await getIssuesByIds(org_id, issue_ids);
+    const byId = new Map(issues.map((issue) => [issue.id, issue]));
+    return res.json({
+      org_id,
+      results: issue_ids.map((id) => ({ id, issue: byId.get(id) ?? null })),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'internal server error';
+    return res.status(500).json({ error: msg });
+  }
+});
+
 router.get('/:org_id/:issue_id', async (req: Request, res: Response) => {
   const { org_id, issue_id } = req.params;
 
@@ -139,11 +158,10 @@ router.get('/:org_id/:issue_id', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Invalid org_id or issue_id' });
   }
 
-  const cacheKey = `issue_detail:${org_id}:${issue_id}`;
-  const cached = getCached<IssueDetailResponse>(cacheKey);
-  if (cached) return res.json(cached);
+  const cacheKey = `issue_detail:${org_id}:${issueIdNum}`;
 
   try {
+    const response = await getOrLoadCached<IssueDetailResponse | null>(cacheKey, async () => {
     // 1. Fetch the issue row
     const issueResult = await pool.query<IssueDetailRow>(
       `SELECT id, org_id, title, body, labels, github_url, status, created_at
@@ -154,7 +172,7 @@ router.get('/:org_id/:issue_id', async (req: Request, res: Response) => {
     );
 
     if (issueResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Issue not found' });
+      return null;
     }
 
     const issue = issueResult.rows[0];
@@ -195,7 +213,9 @@ router.get('/:org_id/:issue_id', async (req: Request, res: Response) => {
       events: eventsResult.rows,
     };
 
-    setCached(cacheKey, response, CACHE_TTL_SECONDS);
+    return response;
+    }, CACHE_TTL_SECONDS);
+    if (!response) return res.status(404).json({ error: 'Issue not found' });
     return res.json(response);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'internal server error';

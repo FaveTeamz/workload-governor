@@ -1,0 +1,19 @@
+.issue-application .btn:disabled {
+  opacity: 1;
+  color: var(--color-muted);
+  background: var(--color-background-elevated);
+  border: 1px solid var(--color-border);
+}
+
+.issue-application [role="status"]:not(:empty) {
+  margin-top: .5rem;
+  max-width: 48ch;
+  font-size: .9rem;
+  line-height: 1.5;
+  color: var(--color-text);
+}
+
+.issue-application a {
+  color: var(--color-status-info);
+  text-underline-offset: .15em;
+}

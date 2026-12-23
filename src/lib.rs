@@ -23,9 +23,33 @@ mod test;
 #[macro_use]
 extern crate std;
 
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, panic_with_error, Address, BytesN, Env, Symbol, Vec};
 
 use crate::errors::ContractError;
+
+// ---------------------------------------------------------------------------
+// Returned config value types for the read-only signing/auth queries
+// ---------------------------------------------------------------------------
+
+/// Threshold plus ordered signer list required to authorise privileged
+/// transactions on this contract (see `get_signing_requirements`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SigningRequirements {
+    pub threshold: u32,
+    pub signers: Vec<Address>,
+}
+
+/// Threshold plus ordered signer list describing the current authorisation
+/// configuration (see `get_auth_config`). Semantically identical to
+/// [`SigningRequirements`]; kept as a separate type because it is the stable
+/// return shape documented for the `get_auth_config` invocation.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthConfig {
+    pub threshold: u32,
+    pub signers: Vec<Address>,
+}
 
 // ---------------------------------------------------------------------------
 // Internal helper: validate issue_id  (#601)
@@ -319,6 +343,9 @@ impl WorkloadGovernor {
     ///
     /// Validates the complete list before changing storage, then updates the global
     /// application count once and emits one `ApplicationWithdrawn` event per item.
+    /// Repeating the same `(org_id, issue_id)` pair returns `DuplicateApplication`
+    /// before any entry, count, or event is changed. Distinct pairs are processed
+    /// in input order.
     pub fn batch_withdraw_applications(
         env: Env,
         contributor: Address,
@@ -391,7 +418,7 @@ impl WorkloadGovernor {
             panic_with_error!(env, ContractError::ApplicationNotFound);
         }
         let asgn_count = storage::get_org_assignment_count(&env, &contributor, &org_id);
-        if asgn_count >= storage::ORG_ASSIGNMENT_LIMIT {
+        if asgn_count >= storage::get_org_assignment_limit() {
             panic_with_error!(env, ContractError::OrgAssignmentLimitReached);
         }
         if storage::has_assignment(&env, &org_id, issue_id, &contributor) {
@@ -547,9 +574,14 @@ impl WorkloadGovernor {
     ///
     /// - Requires the caller to be a registered maintainer (for `org_id`).
     /// - Panics with `ProposalNotFound` if the proposal does not exist.
+    /// - Panics with `ProposalAlreadyExecuted` if it has already executed.
     /// - Panics with `ProposalExpired` if the proposal TTL has elapsed.
     /// - Panics with `AlreadyVoted` if the caller has already voted.
-    /// - Emits `CapVoted`.
+    /// - Emits `CapVoted` when the vote is accepted.
+    ///
+    /// Error precedence after authorization is: missing proposal, already
+    /// executed, expired, then duplicate vote. A rejected call does not write
+    /// vote markers, change tallies, or emit an event.
     pub fn vote_cap_change(
         env: Env,
         maintainer: Address,
@@ -568,6 +600,10 @@ impl WorkloadGovernor {
             Some(p) => p,
             None => panic_with_error!(env, ContractError::ProposalNotFound),
         };
+
+        if proposal.executed {
+            panic_with_error!(env, ContractError::ProposalAlreadyExecuted);
+        }
 
         if env.ledger().sequence() > proposal.expires_at {
             panic_with_error!(env, ContractError::ProposalExpired);
@@ -633,9 +669,42 @@ impl WorkloadGovernor {
         events::emit_cap_changed(&env, &executor, proposal_id, new_cap);
     }
 
+    /// Returns `(proposal_lifetime_ledgers, quorum_votes)` for cap governance.
+    /// A proposal remains votable/executable through its `expires_at` ledger;
+    /// it expires only when the current ledger sequence is greater than that
+    /// value. This query does not read or modify storage and emits no event.
+    pub fn get_governance_parameters(_env: Env) -> (u32, u32) {
+        (
+            storage::PROPOSAL_TTL_LEDGERS,
+            storage::PROPOSAL_QUORUM_ORGS,
+        )
+    }
+
     // -----------------------------------------------------------------------
     // Read-only query functions — no storage mutations, no events
     // -----------------------------------------------------------------------
+
+    /// Returns a proposal snapshot, or `None` if the ID is unknown or its
+    /// temporary-storage entry has expired. This query does not create or
+    /// extend storage entries.
+    pub fn get_cap_change_proposal(
+        env: Env,
+        proposal_id: u32,
+    ) -> Option<storage::GovernanceProposal> {
+        storage::get_proposal(&env, proposal_id)
+    }
+
+    /// Returns whether `maintainer` has voted on `proposal_id`.
+    /// Unknown and expired proposals return `false`; vote markers are scoped
+    /// to both proposal ID and maintainer. This query requires no auth and
+    /// does not create or extend storage entries.
+    pub fn has_voted_on_cap_change(
+        env: Env,
+        proposal_id: u32,
+        maintainer: Address,
+    ) -> bool {
+        storage::has_voted(&env, proposal_id, &maintainer)
+    }
 
     /// Returns the contributor's current global pending-application count (0 if absent/expired).
     pub fn get_global_application_count(env: Env, contributor: Address) -> u32 {
@@ -658,6 +727,13 @@ impl WorkloadGovernor {
         storage::get_org_assignment_count(&env, &contributor, &org_id)
     }
 
+    /// Returns the effective active-assignment ceiling for an organization.
+    /// The current contract uses the same fixed per-org limit for every org.
+    pub fn get_org_assignment_limit(env: Env, org_id: Symbol) -> u32 {
+        require_valid_org_id(&env, &org_id);
+        storage::get_org_assignment_limit()
+    }
+
     /// Returns `true` if the contributor has a pending application for the given issue.
     pub fn has_applied(env: Env, contributor: Address, org_id: Symbol, issue_id: u32) -> bool {
         require_valid_org_id(&env, &org_id);
@@ -676,6 +752,15 @@ impl WorkloadGovernor {
     /// compile-time default (`GLOBAL_APP_LIMIT` = 15).
     pub fn get_global_cap(env: Env) -> u32 {
         storage::get_effective_global_cap(&env)
+    }
+
+    /// Returns remaining slots under the current global pending-application cap.
+    /// This is `max(cap - current_count, 0)`, based on the authoritative count.
+    /// A positive result does not guarantee that a particular issue is eligible:
+    /// duplicate applications and other operation checks still apply.
+    pub fn get_remaining_capacity(env: Env, contributor: Address) -> u32 {
+        storage::get_effective_global_cap(&env)
+            .saturating_sub(storage::get_global_app_count(&env, &contributor))
     }
 
     /// Returns the configured application TTL extension threshold.
@@ -699,5 +784,105 @@ impl WorkloadGovernor {
     /// state and cannot be replayed after the nonce advances.
     pub fn get_admin_nonce(env: Env) -> u32 {
         storage::get_admin_nonce(&env)
+    }
+
+    // -----------------------------------------------------------------------
+    // Signing-requirements query — read-only, no events, no instance bump
+    // -----------------------------------------------------------------------
+
+    /// Returns the effective threshold and ordered signer list required to
+    /// authorise privileged transactions on this contract.
+    ///
+    /// Transaction builders call this to know *who* to request signatures from
+    /// and *how many* are needed before submitting the transaction.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Returns
+    /// A [`SigningRequirements`] value where:
+    /// - `threshold` is the stored threshold (default `1` if never set).
+    /// - `signers` is `[admin]` — the single admin address in an ordered `Vec`.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`] — contract has not been initialised yet.
+    ///
+    /// # Note
+    /// This function is intentionally side-effect-free: it **never** bumps the
+    /// instance TTL, emits events, or increments any counter.  Calling it
+    /// repeatedly is safe and idempotent.
+    pub fn get_signing_requirements(env: Env) -> SigningRequirements {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let admin = storage::get_admin(&env).unwrap();
+        let threshold = storage::get_threshold(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(admin);
+        SigningRequirements { threshold, signers }
+    }
+
+    /// Returns the effective threshold and ordered signer list required to
+    /// authorise privileged transactions on this contract.
+    ///
+    /// Transaction builders call this to know *who* to request signatures from
+    /// and *how many* are needed before submitting a privileged transaction.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Returns
+    /// An [`AuthConfig`] where:
+    /// - `threshold` is the stored threshold (default `1` if never set via
+    ///   [`WorkloadGovernor::set_threshold`]).
+    /// - `signers` is `[admin]` — the single admin address in an ordered `Vec`.
+    ///   In the current single-admin model there is always exactly one entry.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`] — contract has not been initialised yet.
+    ///
+    /// # Note
+    /// This function is intentionally side-effect-free: it **never** bumps the
+    /// instance TTL, emits events, or increments any counter.  Calling it
+    /// repeatedly is safe and idempotent.
+    ///
+    /// # Examples
+    /// ```text
+    /// stellar contract invoke --id <CONTRACT_ID> \
+    ///   --network testnet \
+    ///   -- get_auth_config
+    /// ```
+    pub fn get_auth_config(env: Env) -> AuthConfig {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let admin = storage::get_admin(&env).unwrap();
+        let threshold = storage::get_threshold(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(admin);
+        AuthConfig { threshold, signers }
+    }
+
+    /// Sets the signing threshold stored in persistent storage (admin-only).
+    ///
+    /// A threshold of `1` means only the admin's signature is needed; higher
+    /// values are reserved for future multi-sig extensions.  The value must be
+    /// at least `1`.
+    ///
+    /// # Who can call
+    /// The stored admin address only.
+    ///
+    /// # Arguments
+    /// * `admin`     – Must match the stored admin address (auth enforced).
+    /// * `threshold` – New threshold value; must be `>= 1`.
+    ///
+    /// # Returns
+    /// `()` on success.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`]   — contract has not been initialised yet.
+    /// * [`ContractError::UnauthorizedAdmin`] — `admin` auth check fails.
+    pub fn set_threshold(env: Env, admin: Address, threshold: u32) {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let stored_admin = storage::get_admin(&env).unwrap();
+        stored_admin.require_auth();
+        storage::set_threshold(&env, threshold);
+        storage::bump_instance(&env);
     }
 }

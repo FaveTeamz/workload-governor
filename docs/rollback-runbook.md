@@ -271,3 +271,31 @@ bash scripts/rollback.sh "$STAGING_CLUSTER" "$STAGING_SERVICE" "$GOOD_SHA"
 | RDS restore runbook | `infra/rds-restore-runbook.md` |
 | CloudWatch alarms | `infra/logs_and_alarms.tf` |
 | ECS autoscaling | `infra/ecs-autoscaling.tf` |
+
+## 5. Compatibility decision matrix for mixed-version rollback
+
+Before reverting an application release, record the deployed frontend, backend,
+database migration, and contract WASM versions. Check compatibility across the
+combination that will actually be live after rollback. A code rollback does not
+reverse a database migration or ledger state transition.
+
+| Change being rolled back | Compatibility checks before action | Verification evidence to retain | Pause recovery when |
+| --- | --- | --- | --- |
+| Frontend bundle | Confirm the prior bundle only calls routes and response fields still served by the current backend. Check whether the HTML entry point and hashed chunks are promoted atomically and whether a service worker can retain an older client. | Prior and current OpenAPI/API route comparison; CDN origin/version; browser smoke result for load, wallet connect, and affected flow; asset 200 responses. | The old bundle requires removed API fields/routes, deployed assets are only partially available, or clients are pinned to an incompatible cached bundle. |
+| Backend image | Compare the image's migration ceiling/floor, required columns/indexes, serialized data formats, and contract methods/events against the live database and WASM. Check feature flags and environment variables for both versions. | Image digest and source revision; applied migration list; contract ID and WASM hash; health and read-only database checks; smoke request results. | The old binary cannot read the current schema/data, the new backend has already written a format the old one cannot parse, or the contract ABI changed incompatibly. |
+| Database schema/data | Identify whether the change is additive, reversible, or forward-only. Take and verify a restore point before a destructive migration rollback. Check whether the current application expects the new schema and whether restoring loses writes since the snapshot. | Migration name and SQL; snapshot/PITR ID and timestamp; schema inspection; row-count and integrity queries; application compatibility evidence. | A down migration drops/rewrites live data, a forward-only migration has been applied, or the restored database would discard accepted writes without an approved reconciliation plan. Prefer a forward fix when schema rollback is unsafe. |
+| Contract WASM | Compare old/new storage keys, value encodings, TTL assumptions, and callable interfaces. Confirm the contract admin can authorize the upgrade and that the candidate WASM is the reviewed immutable artifact. Ledger writes and emitted events are not undone by replacing WASM. | Contract ID; old/new WASM hashes; upgrade authorization record; storage compatibility review; testnet rehearsal and post-upgrade read-only getter results. | The old WASM cannot decode current storage, a migration/write is irreversible, admin authorization is unavailable, or a compatible recovery artifact has not been established. Pause and escalate rather than attempting an unverified downgrade. |
+
+### Forward-only migration example
+
+Suppose release `r2` adds nullable `applications.source_tag` and starts writing
+it, while `r1` ignores that column. Rolling the application back to `r1` is
+safe only if the migration is additive and the database keeps the column; do
+not run a down migration that drops it while `r1` is serving. Later, deploy a
+forward migration that backfills or normalizes the column, then remove it only
+in a separate reviewed release after no supported code reads or writes it.
+
+For any schema change that rewrites values, changes a key, or removes a column,
+assume it is forward-only until rollback compatibility is demonstrated. Keep
+both versions' evidence in the incident record, and verify the exact mixed
+version state after recovery before declaring the incident resolved.

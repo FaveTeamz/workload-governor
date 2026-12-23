@@ -1,10 +1,11 @@
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useIssueDetail } from '../hooks/useIssueDetail';
 import { useWallet } from '../hooks/useWallet';
+import { useRecentIssues } from '../hooks/useRecentIssues';
 import { CopyButton } from '../components/CopyButton';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import './IssueDetailPage.css';
 
 // ---------------------------------------------------------------------------
@@ -138,6 +139,13 @@ export function IssueDetailPage({
   const { publicKey } = useWallet();
 
   const { data, loading, error, refetch } = useIssueDetail(apiBase, org_id, issue_id);
+  const { recentIssues, addRecentIssue, clearRecentIssues } = useRecentIssues();
+
+  useEffect(() => {
+    if (data) {
+      addRecentIssue(org_id, issue_id, data.issue.title);
+    }
+  }, [org_id, issue_id, data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [actionBusy, setActionBusy] = useState<'apply' | 'withdraw' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -482,6 +490,35 @@ export function IssueDetailPage({
               </dd>
             </dl>
           </div>
+
+          {/* Recently Viewed */}
+          {recentIssues.length > 0 && (
+            <div className="sidebar-card" aria-label="Recently viewed">
+              <div className="sidebar-card__header">
+                <h2 className="sidebar-card__title">Recently Viewed</h2>
+                <button
+                  className="sidebar-card__clear"
+                  onClick={clearRecentIssues}
+                  aria-label="Clear recently viewed"
+                >
+                  Clear
+                </button>
+              </div>
+              <ul className="sidebar-card__recent-list">
+                {recentIssues.map((item) => (
+                  <li key={`${item.orgId}/${item.issueId}`} className="sidebar-card__recent-item">
+                    <Link
+                      to={`/issues/${encodeURIComponent(item.orgId)}/${encodeURIComponent(item.issueId)}`}
+                      aria-label={item.title}
+                      className="sidebar-card__recent-link"
+                    >
+                      {item.title}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </aside>
       </div>
     </main>

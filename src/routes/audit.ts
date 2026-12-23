@@ -30,13 +30,19 @@ function adminAuth(req: Request, res: Response, next: () => void): void {
  *
  * Response (200 — always returned, even when integrity fails):
  * {
- *   ok:     boolean,          // true iff every entry passed both checks
- *   total:  number,           // entries inspected
- *   broken: Array<{           // empty when ok === true
+ *   ok:                boolean, // true only after a complete clean verification
+ *   total:             number,
+ *   checked_count:     number,
+ *   complete:          boolean,
+ *   first_failure_id:  number | null,
+ *   broken: Array<{              // empty when ok === true
  *     id:     number,
  *     reason: string
  *   }>
  * }
+ *
+ * Storage/query failures return 503 and never produce a successful verification summary.
+ * Sealed payload contents are not included in this response.
  *
  * Response (503 — when the verification query itself throws):
  * { error: string }

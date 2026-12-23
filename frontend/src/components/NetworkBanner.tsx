@@ -27,6 +27,12 @@ interface NetworkBannerProps {
   healthUrl?: string;
   /** Override the poll interval in ms (useful for testing). */
   pollIntervalMs?: number;
+  walletConnected?: boolean;
+  walletNetwork?: string | null;
+  expectedNetwork?: string;
+  onReconnect?: () => void;
+  isReconnecting?: boolean;
+  recoveryError?: string | null;
 }
 
 /**
@@ -43,10 +49,19 @@ interface NetworkBannerProps {
 export default function NetworkBanner({
   healthUrl = HEALTH_URL,
   pollIntervalMs = POLL_INTERVAL_MS,
+  walletConnected = false,
+  walletNetwork = null,
+  expectedNetwork = (import.meta.env.VITE_STELLAR_NETWORK as string | undefined) ?? "testnet",
+  onReconnect,
+  isReconnecting = false,
+  recoveryError = null,
 }: NetworkBannerProps = {}) {
   const network =
     (import.meta.env.VITE_STELLAR_NETWORK as string | undefined) ?? "testnet";
   const isTestnet = network === "testnet";
+  const normalizedExpected = expectedNetwork.toUpperCase();
+  const walletMismatch = walletConnected &&
+    (!walletNetwork || walletNetwork.toUpperCase() !== normalizedExpected);
 
   // true  = Horizon is reachable
   // null  = initial state (no check run yet)
@@ -93,6 +108,17 @@ export default function NetworkBanner({
 
   return (
     <>
+      {walletMismatch && (
+        <div role="alert" aria-live="assertive" style={{ padding: "10px 16px", textAlign: "center", background: "#7f1d1d", color: "#fff" }}>
+          <span>
+            Freighter is on {walletNetwork ?? "an unknown network"}; this app requires {normalizedExpected}.
+          </span>{" "}
+          <button type="button" onClick={onReconnect} disabled={!onReconnect || isReconnecting}>
+            {isReconnecting ? "Checking wallet…" : "Check wallet network"}
+          </button>
+          {recoveryError && <span role="status"> {recoveryError}</span>}
+        </div>
+      )}
       {/* Network environment banner (always visible) */}
       <div
         role="status"

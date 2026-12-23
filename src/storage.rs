@@ -38,6 +38,12 @@ pub const GLOBAL_APP_LIMIT: u32 = 15;
 /// Maximum number of active assignments a contributor may hold per org.
 pub const ORG_ASSIGNMENT_LIMIT: u32 = 4;
 
+/// Returns the effective active-assignment limit used by enforcement.
+/// There is currently one contract-wide per-org limit and no stored override.
+pub(crate) fn get_org_assignment_limit() -> u32 {
+    ORG_ASSIGNMENT_LIMIT
+}
+
 /// TTL threshold/extend-to for the contract instance (persistent) entry.
 /// ~30 days at 5 s/ledger — keeps the contract alive between operator bumps.
 pub const INSTANCE_TTL_LEDGERS: u32 = 518_400;
@@ -316,6 +322,34 @@ pub(crate) fn remove_org_assignment_count(
 ) {
     let key = org_assignment_count_key(contributor, org_id);
     env.storage().persistent().remove(&key);
+}
+
+// ---------------------------------------------------------------------------
+// Persistent storage — Signing Threshold
+// ---------------------------------------------------------------------------
+//
+// Key: `symbol_short!("thresh")`
+// Value: `u32`
+//
+// Optional entry. When absent, callers should treat the effective threshold as 1
+// (the single-admin default). The key prefix "thresh" is distinct from all other
+// prefixes — zero collision guarantee.
+
+fn threshold_key() -> Symbol {
+    symbol_short!("thresh")
+}
+
+/// Returns the stored signing threshold, or `1` if no threshold has been set.
+pub(crate) fn get_threshold(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&threshold_key())
+        .unwrap_or(1)
+}
+
+/// Writes the signing threshold to persistent storage.
+pub(crate) fn set_threshold(env: &Env, threshold: u32) {
+    env.storage().persistent().set(&threshold_key(), &threshold);
 }
 
 // ---------------------------------------------------------------------------

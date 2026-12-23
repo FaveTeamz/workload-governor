@@ -8,7 +8,7 @@
  *   - Last-refreshed timestamp + manual refresh button
  *   - Pending applications list with Withdraw action (on-chain via Freighter)
  */
-import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import { useWallet } from '../hooks/useWallet';
 import { useDashboard, GLOBAL_CAP, ORG_CAP, type OrgUsage } from '../hooks/useDashboard';
 import { useToast, ToastContainer } from '../components/Toast';
@@ -199,9 +199,11 @@ function useApplications(apiBase: string, address: string | null): UseApplicatio
   const [applications, setApplications] = useState<PendingApplication[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const load = useCallback(async () => {
     if (!address) return;
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setError(null);
     try {
@@ -209,16 +211,23 @@ function useApplications(apiBase: string, address: string | null): UseApplicatio
       if (!res.ok) throw new Error(`Failed to fetch applications: ${res.status}`);
       const data = await res.json() as PendingApplication[];
       // Only show pending applications (not assigned ones, but still show them as disabled)
+      if (currentRequest !== requestId.current) return;
       setApplications(data);
     } catch (err) {
+      if (currentRequest !== requestId.current) return;
       setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }, [apiBase, address]);
 
   useEffect(() => {
+    requestId.current += 1;
+    setApplications([]);
+    setError(null);
+    setLoading(Boolean(address));
     void load();
+    return () => { requestId.current += 1; };
   }, [load]);
 
   function removeApplication(issueId: number) {
@@ -344,7 +353,10 @@ export function DashboardPage({ apiBase = '/api' }: DashboardPageProps) {
       {/* Error */}
       {state === 'error' && (
         <div className="dashboard-page__error" role="alert">
-          Failed to load dashboard: {error}. Please try refreshing.
+          <span>Failed to load dashboard counts: {error}.</span>{' '}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void refresh(); }} disabled={isLoading}>
+            Retry counts
+          </button>
         </div>
       )}
 
@@ -398,7 +410,10 @@ export function DashboardPage({ apiBase = '/api' }: DashboardPageProps) {
 
         {appsError && (
           <div className="dashboard-page__error" role="alert">
-            Failed to load applications: {appsError}
+            <span>Failed to load applications: {appsError}.</span>{' '}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { void reloadApps(); }} disabled={appsLoading}>
+              Retry applications
+            </button>
           </div>
         )}
 

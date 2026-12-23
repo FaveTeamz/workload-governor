@@ -27,6 +27,14 @@ on:
         description: 'Seconds to wait for service stability (default: 300)'
         required: false
         default: '300'
+      mode:
+        description: 'Preview resolves the rollback without changing AWS; execute performs it'
+        required: true
+        type: choice
+        options:
+          - preview
+          - execute
+        default: preview
 
 permissions:
   id-token: write   # OIDC for AWS auth
@@ -42,7 +50,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v6
@@ -52,6 +60,7 @@ jobs:
 
       # Notify Slack that rollback has been requested
       - name: Notify Slack — rollback initiated
+        if: inputs.mode == 'execute'
         uses: slackapi/slack-github-action@v4
         with:
           payload: |
@@ -64,22 +73,33 @@ jobs:
       # Build the argument list conditionally
       - name: Run rollback script
         env:
+          ROLLBACK_CLUSTER: ${{ inputs.cluster }}
+          ROLLBACK_SERVICE: ${{ inputs.service }}
+          ROLLBACK_TASK_DEFINITION_ARN: ${{ inputs.task_definition_arn }}
+          ROLLBACK_IMAGE_SHA: ${{ inputs.image_sha }}
           ROLLBACK_TIMEOUT: ${{ inputs.timeout }}
           HEALTH_URL: ${{ inputs.health_url }}
+          ROLLBACK_MODE: ${{ inputs.mode }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
-          ARGS=("${{ inputs.cluster }}" "${{ inputs.service }}")
+          ARGS=("$ROLLBACK_CLUSTER" "$ROLLBACK_SERVICE")
 
           # Prefer explicit task-definition ARN over image SHA
-          if [[ -n "${{ inputs.task_definition_arn }}" ]]; then
-            ARGS+=(--task-definition "${{ inputs.task_definition_arn }}")
-          elif [[ -n "${{ inputs.image_sha }}" ]]; then
-            ARGS+=(--image-sha "${{ inputs.image_sha }}")
+          if [[ -n "$ROLLBACK_TASK_DEFINITION_ARN" ]]; then
+            ARGS+=(--task-definition "$ROLLBACK_TASK_DEFINITION_ARN")
+          elif [[ -n "$ROLLBACK_IMAGE_SHA" ]]; then
+            ARGS+=(--image-sha "$ROLLBACK_IMAGE_SHA")
           fi
 
-          if [[ -n "${{ inputs.health_url }}" ]]; then
-            ARGS+=(--health-url "${{ inputs.health_url }}")
+          if [[ -n "$HEALTH_URL" ]]; then
+            ARGS+=(--health-url "$HEALTH_URL")
+          fi
+
+          if [[ "$ROLLBACK_MODE" == "execute" ]]; then
+            ARGS+=(--execute)
+          else
+            ARGS+=(--preview)
           fi
 
           bash scripts/rollback.sh "${ARGS[@]}"
@@ -89,7 +109,7 @@ jobs:
       # for unexpected errors that prevent the script from reaching its own
       # notification step (e.g., checkout failure, AWS auth failure).
       - name: Notify Slack — workflow failure (safety net)
-        if: failure()
+        if: failure() && inputs.mode == 'execute'
         uses: slackapi/slack-github-action@v4
         with:
           payload: |

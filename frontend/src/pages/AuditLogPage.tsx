@@ -25,6 +25,21 @@ interface AuditLogPageProps {
   initialLogs?: AuditLogRecord[];
 }
 
+function readAuditEntryIdFromRoute(): string | null {
+  const path = window.location.pathname;
+  const match = path.match(/(?:^|\/)audit\/([^/]+)\/?$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+function auditEntryUrl(id: string): string {
+  return new URL(`/audit/${encodeURIComponent(id)}`, window.location.origin).toString();
+}
+
 export function formatTimestamp(isoDate: string): string {
   try {
     const d = new Date(isoDate);
@@ -43,9 +58,52 @@ export function formatTimestamp(isoDate: string): string {
 }
 
 export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProps) {
-  const [logs, setLogs] = useState<AuditLogRecord[]>(initialLogs ?? []);
+  const [records, setLogs] = useState<AuditLogRecord[]>(initialLogs ?? []);
   const [loading, setLoading] = useState(!initialLogs);
   const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => readAuditEntryIdFromRoute());
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState(false);
+
+  useEffect(() => {
+    const syncRoute = () => setSelectedId(readAuditEntryIdFromRoute());
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  const copyEntryLink = async (id: string) => {
+    setCopiedId(null);
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(auditEntryUrl(id));
+      setCopiedId(id);
+    } catch {
+      setCopyError(true);
+    }
+  };
+
+  const clearSelectedEntry = () => {
+    window.history.pushState({}, "", "/audit");
+    setSelectedId(null);
+  };
+
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [range, setRange] = useState<{ start: string; end: string } | null>(null);
+  const inverted = !!start && !!end && start > end;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  // Compare local calendar days, including both endpoints even across DST changes.
+  const logs = range ? records.filter(({ timestamp }) => {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return false;
+    const day = [
+      String(date.getFullYear()).padStart(4, "0"),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+    return day >= range.start && day <= range.end;
+  }) : records;
 
   const fetchLogs = useCallback(async () => {
     setLoading(true);
@@ -82,6 +140,44 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
         </h1>
       </header>
 
+      <form
+        className="audit-range"
+        aria-label="Review period"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!inverted && start && end) setRange({ start, end });
+        }}
+      >
+        <div className="audit-range__controls">
+          <label>
+            Start date
+            <input type="date" required max="9999-12-31" value={start}
+              aria-describedby="audit-hint" onChange={(e) => setStart(e.target.value)} />
+          </label>
+          <label>
+            End date
+            <input type="date" required max="9999-12-31" value={end}
+              aria-invalid={inverted}
+              aria-describedby={inverted ? "audit-hint audit-correction" : "audit-hint"}
+              onChange={(e) => setEnd(e.target.value)} />
+          </label>
+          <button className="btn btn-primary" type="submit" disabled={inverted}>Apply range</button>
+          <button className="btn btn-secondary" type="button" onClick={() => {
+            setStart("");
+            setEnd("");
+            setRange(null);
+          }}>Clear dates</button>
+        </div>
+        <p id="audit-hint">Both dates are inclusive. Times are shown in {zone}.</p>
+        {inverted && (
+          <p role="alert" id="audit-correction">Choose an end date on or after the start date.</p>
+        )}
+      </form>
+      <p className="audit-period" role="status">
+        <strong>Applied period</strong>{" "}
+        {range ? `${range.start} through ${range.end} (${zone})` : "All dates"}
+      </p>
+
       {loading && <p data-testid="audit-log-loading">Loading audit records…</p>}
 
       {error && (
@@ -90,6 +186,16 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
           <button type="button" onClick={() => void fetchLogs()}>
             Retry
           </button>
+        </div>
+      )}
+
+      {copyError && <p role="status">Could not copy the audit record link. Check clipboard permissions and try again.</p>}
+      {copiedId && <p role="status">Audit record link copied.</p>}
+
+      {!loading && !error && selectedId && !logs.some((record) => record.id === selectedId) && (
+        <div className="audit-log-error" role="alert" data-testid="audit-log-entry-missing">
+          <p>This audit entry is not available in the records you can access. It may have been removed or your access may have changed.</p>
+          <button type="button" onClick={clearSelectedEntry}>Return to audit log</button>
         </div>
       )}
 
@@ -119,11 +225,13 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
                   <th scope="col">Target</th>
                   <th scope="col">Diff</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Link</th>
                 </tr>
               </thead>
               <tbody>
                 {logs.map((record) => (
-                  <tr key={record.id} data-testid="audit-log-row">
+                  <tr key={record.id} data-testid="audit-log-row" data-selected={record.id === selectedId || undefined}
+                    className={record.id === selectedId ? "audit-log-row--selected" : undefined}>
                     <td className="audit-log-timestamp">
                       <time dateTime={record.timestamp}>
                         {formatTimestamp(record.timestamp)}
@@ -146,6 +254,12 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
                         {record.status ?? "success"}
                       </span>
                     </td>
+                    <td className="audit-log-link-cell">
+                      <button type="button" onClick={() => void copyEntryLink(record.id)}
+                        aria-label={`Copy link to audit record ${record.id}`}>
+                        {copiedId === record.id ? "Copied" : "Copy link"}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -165,9 +279,14 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
               {logs.map((record) => (
                 <li
                   key={record.id}
-                  className="audit-log-card"
+                  className={`audit-log-card${record.id === selectedId ? " audit-log-row--selected" : ""}`}
                   data-testid="audit-log-card"
+                  data-selected={record.id === selectedId || undefined}
                 >
+                  <button type="button" onClick={() => void copyEntryLink(record.id)}
+                    aria-label={`Copy link to audit record ${record.id}`}>
+                    {copiedId === record.id ? "Copied" : "Copy link"}
+                  </button>
                   <div className="audit-log-card__header">
                     <span className="audit-log-card__action">
                       {record.action}

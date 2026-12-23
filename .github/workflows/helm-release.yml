@@ -22,7 +22,7 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -35,6 +35,23 @@ jobs:
         run: |
           mkdir -p docs/helm-charts
           helm package helm/workload-governor --destination docs/helm-charts/
+          cd docs/helm-charts
+          sha256sum workload-governor-*.tgz > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Verify packaged chart checksum
+        run: |
+          cd docs/helm-charts
+          sha256sum --check SHA256SUMS
+
+      - name: Upload chart and checksum manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: helm-chart-${{ github.ref_name }}
+          path: |
+            docs/helm-charts/workload-governor-*.tgz
+            docs/helm-charts/SHA256SUMS
+          if-no-files-found: error
 
       - name: Update Helm repo index
         run: |

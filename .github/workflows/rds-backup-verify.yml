@@ -3,7 +3,18 @@ name: RDS backup verify
 on:
   schedule:
     - cron: '0 2 * * 0'   # Every Sunday at 02:00 UTC
-  workflow_dispatch:       # Allow manual trigger
+  workflow_dispatch:
+    inputs:
+      max_snapshot_age_hours:
+        description: 'Maximum accepted automated snapshot age (hours)'
+        type: string
+        required: false
+        default: '168'
+      cleanup_expired:
+        description: 'Delete only expired, verified backup-verify instances after inventory'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -19,11 +30,20 @@ jobs:
       DB_ID: ${{ secrets.RDS_DB_INSTANCE_ID }}
       AWS_REGION: ${{ secrets.AWS_REGION }}
       SNS_TOPIC_ARN: ${{ secrets.SNS_ALERT_TOPIC_ARN }}
+      MAX_SNAPSHOT_AGE_HOURS: ${{ inputs.max_snapshot_age_hours || vars.RDS_BACKUP_MAX_AGE_HOURS || '168' }}
+      CLEANUP_EXPIRED: ${{ inputs.cleanup_expired || 'false' }}
       # Temporary restore instance — unique per run to avoid collisions
       RESTORE_ID: rds-backup-verify-${{ github.run_id }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - name: Validate snapshot age setting
+        run: |
+          if ! [[ "$MAX_SNAPSHOT_AGE_HOURS" =~ ^[1-9][0-9]*$ ]] || (( MAX_SNAPSHOT_AGE_HOURS > 8760 )); then
+            echo "ERROR: MAX_SNAPSHOT_AGE_HOURS must be an integer from 1 through 8760." >&2
+            exit 1
+          fi
 
       # ── Auth ───────────────────────────────────────────────────────────────
       - name: Configure AWS credentials
@@ -31,6 +51,72 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Inventory expired backup verification instances
+        env:
+          CLEANUP_EXPIRED: ${{ inputs.cleanup_expired || 'false' }}
+        run: |
+          INVENTORY=$(mktemp)
+          aws rds describe-db-instances --output json > "$INVENTORY"
+          python3 - "$INVENTORY" "$CLEANUP_EXPIRED" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import datetime as dt
+          import json
+          import re
+          import sys
+
+          inventory_path, cleanup, summary_path = sys.argv[1:]
+          now = dt.datetime.now(dt.timezone.utc)
+          instances = json.load(open(inventory_path, encoding="utf-8")).get("DBInstances", [])
+          actions = []
+          lines = ["## Backup verification resource inventory", ""]
+          for instance in instances:
+              identifier = instance.get("DBInstanceIdentifier", "")
+              tags = {tag.get("Key"): tag.get("Value") for tag in instance.get("TagList", [])}
+              if tags.get("Purpose") != "backup-verify":
+                  continue
+              run_id = tags.get("RunId", "")
+              expires = tags.get("ExpiresAt", "")
+              if not re.fullmatch(r"[0-9]+", run_id) or identifier != f"rds-backup-verify-{run_id}":
+                  lines.append(f"- Ignored `{identifier}`: ownership tags do not match the expected run identifier.")
+                  continue
+              try:
+                  expiry = dt.datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                  if expiry.tzinfo is None:
+                      raise ValueError("timezone is missing")
+              except (ValueError, AttributeError):
+                  lines.append(f"- Ignored `{identifier}`: ExpiresAt is missing or invalid.")
+                  continue
+              if expiry.astimezone(dt.timezone.utc) > now:
+                  lines.append(f"- Kept `{identifier}`: active until {expires}.")
+                  continue
+              if cleanup.lower() == "true":
+                  actions.append(identifier)
+                  lines.append(f"- Cleanup requested for expired owned instance `{identifier}` (expired {expires}).")
+              else:
+                  lines.append(f"- Report only: `{identifier}` expired {expires}; no deletion requested.")
+          if len(lines) == 2:
+              lines.append("- No tagged backup verification instances found.")
+          with open(summary_path, "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          with open("expired-instance-ids.txt", "w", encoding="utf-8") as output:
+              output.write("\n".join(actions))
+          PY
+
+          while IFS= read -r INSTANCE_ID; do
+            [[ -n "$INSTANCE_ID" ]] || continue
+            if aws rds delete-db-instance --db-instance-identifier "$INSTANCE_ID" \
+              --skip-final-snapshot --delete-automated-backups; then
+              echo "- Delete requested for `$INSTANCE_ID`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              ERROR=$(aws rds describe-db-instances --db-instance-identifier "$INSTANCE_ID" 2>&1 || true)
+              if grep -q 'DBInstanceNotFound' <<<"$ERROR"; then
+                echo "- `$INSTANCE_ID` was already removed; treated as complete." >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "ERROR: Could not delete expired instance $INSTANCE_ID" >&2
+                exit 1
+              fi
+            fi
+          done < expired-instance-ids.txt
 
       # ── 1. Find latest automated snapshot ─────────────────────────────────
       - name: Find latest automated snapshot
@@ -48,8 +134,30 @@ jobs:
           SNAPSHOT_ID=$(echo "${LATEST}" | jq -r '.id')
           SNAPSHOT_TIME=$(echo "${LATEST}" | jq -r '.time')
 
+          if [ "${SNAPSHOT_ID}" = "null" ] || [ -z "${SNAPSHOT_ID}" ]; then
+            echo "ERROR: No automated snapshot exists for ${DB_ID}."
+            echo "## Snapshot age check\n\n- Result: no automated snapshot found for `${DB_ID}`." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
           if [ "${STATUS}" != "available" ]; then
             echo "ERROR: Latest backup not in available state (status=${STATUS})"
+            exit 1
+          fi
+
+          AGE_SECONDS=$(python3 - "${SNAPSHOT_TIME}" <<'PY'
+          import datetime as dt, sys
+          created = dt.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+          if created.tzinfo is None:
+              created = created.replace(tzinfo=dt.timezone.utc)
+          print(max(0, int((dt.datetime.now(dt.timezone.utc) - created.astimezone(dt.timezone.utc)).total_seconds())))
+          PY
+          )
+          AGE_HOURS=$(( AGE_SECONDS / 3600 ))
+          printf '## Snapshot age check\n\n- Created (UTC): `%s`\n- Age: `%s` seconds (%s hours)\n- Maximum: `%s` hours\n' \
+            "$SNAPSHOT_TIME" "$AGE_SECONDS" "$AGE_HOURS" "$MAX_SNAPSHOT_AGE_HOURS" >> "$GITHUB_STEP_SUMMARY"
+          if (( AGE_SECONDS > MAX_SNAPSHOT_AGE_HOURS * 3600 )); then
+            echo "ERROR: Latest snapshot is stale (${AGE_HOURS}h; maximum ${MAX_SNAPSHOT_AGE_HOURS}h)."
             exit 1
           fi
 
@@ -62,6 +170,7 @@ jobs:
         id: restore
         run: |
           RESTORE_START=$(date -u +%s)
+          EXPIRES_AT=$(date -u -d '+24 hours' +'%Y-%m-%dT%H:%M:%SZ')
 
           echo "Restoring snapshot ${{ steps.snapshot.outputs.snapshot_id }} → ${RESTORE_ID} ..."
 
@@ -71,7 +180,7 @@ jobs:
             --db-instance-class db.t3.micro \
             --no-multi-az \
             --no-publicly-accessible \
-            --tags Key=Purpose,Value=backup-verify Key=RunId,Value="${{ github.run_id }}"
+            --tags Key=Purpose,Value=backup-verify Key=RunId,Value="${{ github.run_id }}" Key=ExpiresAt,Value="${EXPIRES_AT}"
 
           echo "Waiting for instance to become available (this may take several minutes)..."
           aws rds wait db-instance-available \
@@ -152,15 +261,29 @@ jobs:
       - name: Delete temporary RDS instance
         if: always()
         run: |
-          echo "Deleting temporary instance ${RESTORE_ID}..."
+          INSTANCE=$(aws rds describe-db-instances \
+            --db-instance-identifier "${RESTORE_ID}" --output json 2>/dev/null || true)
+          if [[ -z "$INSTANCE" ]]; then
+            echo "- Temporary instance `${RESTORE_ID}` is already absent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
-          # Instance may not exist if restore step never started — ignore errors
-          aws rds delete-db-instance \
+          if ! jq -e --arg run "$GITHUB_RUN_ID" \
+            '.DBInstances[0].TagList | any(.Key == "Purpose" and .Value == "backup-verify") and any(.Key == "RunId" and .Value == $run)' \
+            >/dev/null <<<"$INSTANCE"; then
+            echo "- Kept `${RESTORE_ID}`: ownership tags did not match this workflow run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if aws rds delete-db-instance \
             --db-instance-identifier "${RESTORE_ID}" \
             --skip-final-snapshot \
-            --delete-automated-backups 2>/dev/null || true
-
-          echo "✅ Delete request sent for ${RESTORE_ID}" >> "$GITHUB_STEP_SUMMARY"
+            --delete-automated-backups >/dev/null; then
+            echo "- Delete requested for owned temporary instance `${RESTORE_ID}`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ERROR: Failed to delete owned temporary instance ${RESTORE_ID}." >&2
+            exit 1
+          fi
 
       # ── 5. Notify via SNS on failure ──────────────────────────────────────
       - name: Send SNS alert on failure

@@ -1,3 +1,4 @@
+import { LanguageSelector } from "./components/LanguageSelector";
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -11,7 +12,9 @@ import { IssueCard } from "./components/IssueCard";
 import type { IssueStatus } from "./components/IssueCard";
 import { ToastContainer, useToast } from "./components/Toast";
 import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
+import { ShortcutHintBanner } from "./components/ShortcutHintBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import NetworkBanner from "./components/NetworkBanner";
 import { useWallet, WALLET_DISCONNECTED_MESSAGE } from "./hooks/useWallet";
 import { useKeyboardShortcuts, type ShortcutHandler } from "./hooks/useKeyboardShortcuts";
 import "./app.css";
@@ -87,12 +90,13 @@ export default function App() {
     addToast(`Revoked "${asgn.issueTitle}"`, "info");
   }
 
+  const helpShortcut: ShortcutHandler = {
+    key: '?',
+    description: 'Open this keyboard shortcuts help modal',
+    handler: () => setShortcutsOpen(true),
+  };
   const shortcuts: ShortcutHandler[] = [
-    {
-      key: '?',
-      description: 'Open this keyboard shortcuts help modal',
-      handler: () => setShortcutsOpen(true),
-    },
+    helpShortcut,
     {
       key: '/',
       description: 'Focus the search / filter input',
@@ -141,11 +145,18 @@ export default function App() {
         Skip to main content
       </a>
 
+      <NetworkBanner
+        walletConnected={Boolean(wallet.publicKey)}
+        walletNetwork={wallet.walletNetwork}
+        onReconnect={wallet.connect}
+        isReconnecting={wallet.connecting}
+        recoveryError={wallet.error}
+      />
+
       <NavBar
         walletAddress={wallet.publicKey}
         walletError={wallet.error}
         connecting={wallet.connecting}
-        networkMismatch={wallet.networkMismatch}
         onConnect={wallet.connect}
         onDisconnect={wallet.disconnect}
       />
@@ -161,6 +172,7 @@ export default function App() {
               <span className="app-logo" aria-hidden="true">⚙</span>
               <h1>WorkloadGovernor</h1>
               <GetStartedButton />
+              <LanguageSelector />
               <ThemeToggle />
             </header>
 
@@ -199,7 +211,7 @@ export default function App() {
       <OnboardingWizard />
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
-      {/* Keyboard shortcut help modal — triggered by '?' key */}
+      {!shortcutsOpen && <ShortcutHintBanner shortcut={helpShortcut} onShowHelp={helpShortcut.handler} />}
       <KeyboardShortcutsModal
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}

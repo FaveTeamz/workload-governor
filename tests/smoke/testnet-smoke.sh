@@ -84,8 +84,31 @@ PASS=0
 FAIL=0
 TOTAL=15   # 15 named test steps
 
-pass() { echo "PASS: $1"; ((PASS++)); }
-fail() { echo "FAIL: $1"; ((FAIL++)); }
+CHECK_START_MS=0
+now_ms() { date +%s%3N; }
+begin_check() { CHECK_START_MS=$(now_ms); }
+record_check() {
+  local label="$1" status="$2" category="$3" end elapsed safe_label
+  end=$(now_ms)
+  elapsed=$((end - CHECK_START_MS))
+  safe_label=$(printf '%s' "$label" | tr '|\n\r' '   ')
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '| %s | %s | %s ms | %s |\n' "$safe_label" "$status" "$elapsed" "$category" >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+pass() { echo "PASS: $1"; record_check "$1" PASS success; ((PASS++)); }
+fail() {
+  local category=assertion_failure
+  [[ "$1" == *timeout* || "$1" == *timed\ out* ]] && category=timeout
+  [[ "$1" == *HTTP\ [0-9][0-9][0-9]* ]] && category=http_error
+  echo "FAIL: $1"
+  record_check "$1" FAIL "$category"
+  ((FAIL++))
+}
+
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  printf '\n### Testnet smoke checks\n\n| Check | Result | Elapsed | Failure category |\n|---|---:|---:|---|\n' >> "$GITHUB_STEP_SUMMARY"
+fi
 
 # ---------------------------------------------------------------------------
 # invoke <source_key> <fn> [args...]   — asserts exit 0 and returns stdout
@@ -105,6 +128,7 @@ invoke() {
 # ---------------------------------------------------------------------------
 run() {
   local label="$1"; shift
+  begin_check
   if invoke "$@" ; then
     pass "$label"
   else
@@ -120,6 +144,7 @@ run_assert() {
   local label="$1"
   local expected="$2"
   shift 2
+  begin_check
   local actual
   actual=$(invoke "$@") || { fail "$label (invoke failed)"; return; }
   if [[ "$actual" == "$expected" ]]; then
@@ -137,6 +162,7 @@ run_expect_error() {
   local label="$1"
   local expected_code="$2"
   shift 2
+  begin_check
   local stderr_out
   if stderr_out=$(invoke "$@" 2>&1); then
     fail "$label (expected error $expected_code but invocation succeeded)"
@@ -162,6 +188,7 @@ echo ""
 #   error 1 (AlreadyInitialized).  Both outcomes are acceptable here.
 # ---------------------------------------------------------------------------
 echo -n "Testing 1/15 initialize ... "
+begin_check
 if invoke "$ADMIN_KEY" initialize --admin "$ADMIN_ADDR" 2>/dev/null; then
   pass "1/15 initialize (first-time)"
 else

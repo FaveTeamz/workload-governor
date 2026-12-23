@@ -589,6 +589,36 @@ stellar contract invoke \
 
 ---
 
+### `get_org_assignment_limit`
+
+**Type:** Read-only · No authentication required
+
+**Description**
+
+Returns the effective maximum number of active assignments a contributor may hold within the specified organization. The current contract applies the same limit to every organization (`ORG_ASSIGNMENT_LIMIT = 4`); changing the global pending-application cap does not change this assignment limit.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `org_id` | `Symbol` | Organization whose assignment limit is queried. |
+
+**Return value**
+
+`u32` — currently `4`. Assignment enforcement uses the same contract helper as this query.
+
+**Stellar CLI example**
+
+```bash
+stellar contract invoke \
+  --id <CONTRACT_ID> \
+  --network testnet \
+  -- get_org_assignment_limit \
+  --org_id rust_foundation
+```
+
+---
+
 ### `has_applied`
 
 **Type:** Read-only · No authentication required
@@ -681,15 +711,48 @@ The WorkloadGovernor backend exposes a REST API for querying issues, contributor
 
 ### Authentication
 
-Most read endpoints are unauthenticated. Admin endpoints require the `x-admin-token` header:
+`src/app.ts` mounts routers at these prefixes. Router-local paths are appended
+to the mount prefix; the table shows the complete path clients call. OpenAPI
+coverage is incomplete in the current `openapi.yaml`, so the final column
+identifies route/documentation drift rather than implying an absent operation
+is part of the specification.
 
-```
-x-admin-token: <ADMIN_TOKEN>
-```
+| Router mount | Complete path examples | Authentication | OpenAPI status |
+|---|---|---|---|
+| `/health` | `GET /health` | Anonymous | [`getHealth`](../openapi.yaml#L16) documents `/health`. |
+| `/api/issues` | `GET /api/issues`, `GET /api/issues/:org_id/:issue_id` | Anonymous requests use IP rate limits; optional `Authorization: Bearer <API_KEY>` selects a key tier. | [`listIssues`](../openapi.yaml#L36) covers `/api/issues`; issue detail is not represented. |
+| `/api/contributors` | `GET /api/contributors/:address/activity`, `GET /api/contributors/:address/summary`, `GET /api/contributors/contributors/:address/stats` | Anonymous or optional bearer API key, subject to route-level rules. | [`listContributors`](../openapi.yaml#L66) covers the base route. Several subpaths are not represented. |
+| `/api/v1/contributors` | Same contributor router under `/api/v1/contributors/...` | Same as `/api/contributors`. | Versioned alias is not separately represented in the current schema. The router also retains doubled `contributors/contributors/...` paths for a few handlers. |
+| `/api/admin` | `POST /api/admin/maintainers`, `POST /api/admin/caps`, `GET /api/admin/consistency`, `POST /api/admin/consistency/remediate` | These handlers use `signatureAuthMiddleware`; this is not the dead-letter `ADMIN_TOKEN` check. | [`registerMaintainer`](../openapi.yaml#L84) and consistency paths (around [line 631](../openapi.yaml#L631)) are represented; caps is absent. |
+| `/api/api-keys` | `POST /api/api-keys`, `POST /api/api-keys/:id/rotate`, `DELETE /api/api-keys/:id` | Admin token check plus the global API-key middleware; see [API key rotation](api-key-guide.md#rotating-a-key-for-a-running-integration). | Key-management operations are not fully represented. |
+| `/api/transactions` | `POST /api/transactions/apply`, `POST /api/transactions/withdraw`, `POST /api/transactions/assign`, `POST /api/transactions/complete`, `POST /api/transactions/revoke`, `POST /api/transactions/submit` | Anonymous or optional bearer API key, plus wallet signature verification on transaction submission. | [`apply`](../openapi.yaml#L136), [`withdraw`](../openapi.yaml#L156), [`assign`](../openapi.yaml#L176), [`complete`](../openapi.yaml#L196), and [`revoke`](../openapi.yaml#L216) are represented; `submit` is absent. |
+| `/api/events` | `GET /api/events`, `GET /api/events/stream` | Anonymous or optional bearer API key. | [`GET /api/events`](../openapi.yaml#L236) is documented; the live stream route is absent. |
+| `/api/verify-xdr` | `POST /api/verify-xdr` | Anonymous or optional bearer API key; request size and rate limits apply. | The source mounts this path, but OpenAPI documents only the `/verify-xdr` alias. |
+| `/verify-xdr` | `POST /verify-xdr` | Same as `/api/verify-xdr`. | [`postVerifyXdr`](../openapi.yaml#L651) documents this alias. |
+| `/api/v1/leaderboard` | `GET /api/v1/leaderboard` | Anonymous or optional bearer API key. | [`GET /api/v1/leaderboard`](../openapi.yaml#L301) is documented. |
+| `/api/v1/audit` | `GET /api/v1/audit/logs` | Anonymous or optional bearer API key unless a route adds a stricter check. | [`GET /api/v1/audit/logs`](../openapi.yaml#L354) is documented. |
+| `/api/admin/webhooks` | `GET /api/admin/webhooks/dlq`, `POST /api/admin/webhooks/dlq/:id/replay` | `Authorization: Bearer <ADMIN_TOKEN>`; this router is mounted before generic API-key middleware. | Not fully represented in the current schema. |
+| `/webhooks` | `POST /webhooks/github`, `POST /webhooks/org`, `DELETE /webhooks/org/:id`, `GET /webhooks/org/:webhookId/deliveries` | GitHub delivery uses its signature; organization webhook-management routes apply their own authorization. | Compare the mounted webhook paths with `openapi.yaml`. |
+| `/` | Organization routes such as `GET /orgs` and `/orgs/:orgId/applications` | Anonymous reads; protected mutations apply their route-specific admin check. | [`GET /orgs`](../openapi.yaml#L425) and [`GET /orgs/{orgId}/applications`](../openapi.yaml#L501) are documented. |
 
-The token value must match the `ADMIN_TOKEN` environment variable on the server. Missing or incorrect tokens receive `401 Unauthorized`.
+The `/api/v1/contributors` and `/verify-xdr` paths are aliases in the current
+application. The source mounts `POST /api/verify-xdr` and `POST /verify-xdr`;
+the route comment still says `/api/v1/verify-xdr`, while OpenAPI documents only
+`/verify-xdr`. Update the schema, comment, or route only as a deliberate
+compatibility change. The `Authorization` bearer
+header is used for database API keys. A missing bearer key is allowed on
+routes that do not add stricter authentication and receives the anonymous
+rate limit; an invalid supplied bearer key returns `401`.
 
-For guidance on generating, storing, rotating, and revoking the admin token, see [docs/api-key-guide.md](api-key-guide.md).
+### Authentication
+
+Most read endpoints permit anonymous access. The generic API-key middleware
+accepts a database API key in the `Authorization: Bearer <API_KEY>` header for
+tiered rate limits. Admin routes perform additional route-specific checks.
+The dead-letter routes require `Authorization: Bearer <ADMIN_TOKEN>`.
+
+For API-key creation, rotation, and revocation details, see the
+[API key guide](api-key-guide.md).
 
 ---
 
@@ -1031,8 +1094,9 @@ List contract events with pagination and filtering across all organizations.
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
 | `start_date` | string (ISO-8601) | — | Filter events after this timestamp |
 | `end_date` | string (ISO-8601) | — | Filter events before this timestamp |
-| `limit` | integer | `50` | Maximum number of events to return (`1`–`1000`) |
-| `offset` | integer | `0` | Number of events to skip |
+| `page` | integer | `1` | 1-based page number; positive safe integer. Cannot be combined with `cursor`. |
+| `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque continuation cursor returned in `pagination.next_cursor`; bound to the active filters. Omit `page` when continuing. |
 
 **Response `200`**
 ```json
@@ -1051,14 +1115,90 @@ List contract events with pagination and filtering across all organizations.
   ],
   "pagination": {
     "total": 1,
-    "limit": 50,
+    "page": 1,
+    "limit": 20,
     "offset": 0,
+    "total_pages": 1,
+    "next_cursor": null,
     "has_more": false
   }
 }
 ```
 
-**Errors:** `500`
+Malformed, repeated, fractional, suffixed, unsafe, or out-of-range `page` and `limit` values return `400` before the database is queried. The first page response can include `pagination.next_cursor`; pass it as `cursor` to fetch the next page without offset shifting when newer events arrive. Cursors are bound to `org_id`, `contributor`, `event_type`, `start_date`, and `end_date`; changing those filters, combining `cursor` with `page`, or supplying a malformed cursor returns `400`. **Other errors:** `500`.
+
+---
+
+#### `GET /api/events/stream` — live server-sent events
+
+The live endpoint sends named SSE events for `cap_updated`, `assignment_created`, and `application_created`. The event name comes from the producer; the `data:` value is JSON encoded from that event’s payload. Payload fields depend on the producer, so clients should validate fields before using them. The server sends an initial `connected` comment and a `heartbeat` comment every 15 seconds. SSE comments keep the connection active but do not dispatch browser events.
+
+Example frame (values are illustrative and sanitized):
+
+```text
+event: application_created
+data: {"org_id":"example-org","issue_id":"123","contributor":"G…"}
+
+```
+
+Browser clients can use `EventSource`; close it during teardown. The browser reconnects after a dropped connection, but this endpoint does not emit event IDs or support `Last-Event-ID`, so reconnecting does not replay missed messages.
+
+```ts
+const stream = new EventSource(`${apiBase}/api/events/stream`);
+const onApplication = (event: Event) => {
+  const payload = JSON.parse((event as MessageEvent<string>).data);
+  refreshApplicationState(payload);
+};
+
+stream.addEventListener('application_created', onApplication);
+
+// Call during component teardown or when the consumer is no longer needed.
+function closeStream() {
+  stream.removeEventListener('application_created', onApplication);
+  stream.close();
+}
+```
+
+To recover after a disconnect, query the persisted event list at `GET /api/events?page=1&limit=100` (optionally filter with `org_id`, `contributor`, `event_type`, `start_date`, or `end_date`) and refresh the affected application or assignment from its normal read endpoint. The list is paginated newest-first; walk pages as needed and reconcile against current resource state because the live stream has no cursor or replay guarantee. A clean checkout needs the API service and its configured database running to use the history endpoint.
+
+The contributor-specific stream is mounted at `GET /api/v1/contributors/{address}/events/stream` (also available under `/api/contributors/{address}/events/stream`). It has the same heartbeat, teardown, and replay limitations.
+
+---
+
+#### `GET /api/events/counts/by-ledger`
+
+Return event counts for a bounded sequence of inclusive ledger buckets. Empty intervals are included with an event count of zero. Each bucket begins at `start_ledger + n × bucket_width`; its end is the next bucket boundary minus one, capped at `end_ledger`.
+
+**Query parameters**
+
+| Parameter | Required | Description |
+|---|---|---|
+| `start_ledger` | yes | First ledger, inclusive; integer from 1 to 2,147,483,647. |
+| `end_ledger` | yes | Final ledger, inclusive; must be at least `start_ledger`. |
+| `bucket_width` | yes | Positive integer number of ledgers per bucket. |
+| `org_id` | no | Restrict counts to one organization. |
+| `contributor` | no | Restrict counts to one contributor address. |
+| `event_type` | no | Restrict counts to one event type. |
+
+The range may produce at most 1,000 buckets; larger requests return `400` before querying the database.
+
+**Response `200`**
+
+```json
+{
+  "start_ledger": 1,
+  "end_ledger": 10,
+  "bucket_width": 3,
+  "buckets": [
+    { "start_ledger": 1, "end_ledger": 3, "event_count": 3 },
+    { "start_ledger": 4, "end_ledger": 6, "event_count": 0 },
+    { "start_ledger": 7, "end_ledger": 9, "event_count": 0 },
+    { "start_ledger": 10, "end_ledger": 10, "event_count": 1 }
+  ]
+}
+```
+
+Invalid, repeated, or missing range parameters return `400`; database failures return `500`.
 
 ---
 
@@ -1080,6 +1220,12 @@ Return global counters for a contributor.
 ```
 
 `global_application_count` is always in the range `0`–`15` (the global cap).
+
+The live event stream also sends a `server_shutdown` event with
+`{"reconnect":true}`, a bounded SSE `retry` interval, and then closes during
+graceful shutdown. New stream requests receive `503 server_draining` and
+`Retry-After: 5`. `SHUTDOWN_TIMEOUT_MS` configures the HTTP shutdown deadline
+(1–30 seconds; default 10 seconds); remaining sockets close at that deadline.
 
 **Errors:** `401`, `404`, `500`
 
@@ -1349,6 +1495,37 @@ GET /api/issues?org_id=rust_foundation&status=open
 ]
 ```
 
+#### `POST /api/issues/:org_id/bulk-lookup`
+
+Resolve up to 100 issue IDs within one organisation using one bounded lookup.
+The request must contain between 1 and 100 positive integer IDs. Duplicate IDs
+are retained in the response in their original positions; unknown IDs are
+returned explicitly with `issue: null`. A list larger than 100 is rejected with
+`400` before any database query is made.
+
+**Auth:** None
+
+**Example request**
+```json
+POST /api/issues/stellar-org/bulk-lookup
+{ "issue_ids": [12, 19, 12, 999999] }
+```
+
+**Response `200`**
+```json
+{
+  "org_id": "stellar-org",
+  "results": [
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 19, "issue": { "id": 19, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 999999, "issue": null }
+  ]
+}
+```
+
+**Errors:** `400` for invalid or oversized ID lists; `500` for lookup failures.
+
 ---
 
 ### Contributors
@@ -1456,6 +1633,16 @@ GET /api/contributors/GBFZB4ALICEXK2QRSUVWXY3ZCDEJHI4JKLMNO5PQRST6UVWXYTEST/appl
 #### `GET /api/contributors/:address/assignments`
 
 List all active assignments for a contributor.
+
+An optional `org_id` scopes the result to one organization. Organization IDs
+must contain 1–100 ASCII letters, digits, underscores, or hyphens and begin
+with a letter or digit. Invalid values return `400 invalid_org_id`. Requests
+without pagination parameters retain the array response. Supplying `page` or
+`limit` returns `{ items, page, limit, total, total_pages, has_more }`; the
+organization filter is applied to both `items` and `total`. `page` defaults to
+`1`; `limit` defaults to `20` and is capped at `100`.
+
+Example: `GET /api/contributors/{address}/assignments?org_id=org_stellar_001&page=1&limit=20`
 
 **Auth:** None
 
@@ -1767,8 +1954,9 @@ List contract events with pagination and filtering.
 |---|---|---|---|
 | `org_id` | string | — | Filter by organization ID |
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
-| `limit` | integer | `50` | Maximum entries to return |
-| `offset` | integer | `0` | Number of entries to skip |
+| `page` | integer | `1` | 1-based page number; cannot be combined with `cursor` |
+| `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque cursor tied to active filters |
 
 **Response `200`**
 ```json
@@ -1778,6 +1966,7 @@ List contract events with pagination and filtering.
     "total": 0,
     "limit": 50,
     "offset": 0,
+    "next_cursor": null,
     "has_more": false
   }
 }

@@ -2,6 +2,11 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import {
+  saveDraft,
+  loadDraft,
+  clearDraft,
+} from "../hooks/useRegistrationDraft";
 import "./RegisterOrgPage.css";
 
 // ---------------------------------------------------------------------------
@@ -105,6 +110,39 @@ function StepBar({ current }: { current: Step }) {
         ))}
       </ol>
     </nav>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Draft restore banner
+// ---------------------------------------------------------------------------
+
+interface DraftBannerProps {
+  onRestore: () => void;
+  onDiscard: () => void;
+}
+
+function DraftBanner({ onRestore, onDiscard }: DraftBannerProps) {
+  return (
+    <div
+      className="register-org__draft-banner"
+      role="alert"
+      aria-label="Unsaved draft detected"
+      data-testid="draft-banner"
+    >
+      <span className="draft-banner__icon" aria-hidden="true">📋</span>
+      <span className="draft-banner__text">
+        You have an unfinished registration draft. Would you like to restore it?
+      </span>
+      <div className="draft-banner__actions">
+        <Button variant="secondary" onClick={onRestore} type="button">
+          Restore draft
+        </Button>
+        <Button variant="ghost" onClick={onDiscard} type="button">
+          Discard
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -534,6 +572,16 @@ interface RegisterOrgPageProps {
   apiBase?: string;
   /** Inject the GitHub check function (for tests) */
   checkGitHubOrg?: (org: string) => Promise<GithubCheckStatus>;
+  /**
+   * Stellar network identifier used to scope the draft key (e.g. "TESTNET").
+   * Defaults to the VITE_STELLAR_NETWORK env var, falling back to "TESTNET".
+   */
+  network?: string;
+  /**
+   * Connected wallet public key used to scope the draft key.
+   * Defaults to "anonymous" when no wallet is connected.
+   */
+  account?: string;
 }
 
 async function defaultCheckGitHubOrg(org: string): Promise<GithubCheckStatus> {
@@ -549,11 +597,24 @@ async function defaultCheckGitHubOrg(org: string): Promise<GithubCheckStatus> {
   }
 }
 
+function resolveNetwork(override?: string): string {
+  if (override) return override;
+  return (
+    (typeof import.meta !== "undefined" && (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_STELLAR_NETWORK) ||
+    "TESTNET"
+  );
+}
+
 export function RegisterOrgPage({
   apiBase = "/api",
   checkGitHubOrg = defaultCheckGitHubOrg,
+  network: networkProp,
+  account: accountProp,
 }: RegisterOrgPageProps) {
   const navigate = useNavigate();
+
+  const network = resolveNetwork(networkProp);
+  const account = accountProp ?? "anonymous";
 
   // ── Auth guard ──────────────────────────────────────────────────────────
   const [apiKey, setApiKey] = useState(() => localStorage.getItem("wg_admin_api_key") ?? "");
@@ -583,26 +644,43 @@ export function RegisterOrgPage({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const [errors, setErrors] = useState<FieldErrors>({});
-  const [focusField, setFocusField] = useState<Field | null>(null);
+  // ── Draft state ─────────────────────────────────────────────────────────
+  const [pendingDraft, setPendingDraft] = useState<{
+    orgId: string;
+    maintainers: string[];
+    cap: number;
+  } | null>(null);
+
+  // On mount (and whenever auth state flips to authenticated) check for a
+  // stored draft.  We only show the banner once per session, so we gate on
+  // `authenticated` and clear pendingDraft after the user acts on it.
+  useEffect(() => {
+    if (!authenticated) return;
+    const draft = loadDraft(network, account);
+    if (draft) {
+      setPendingDraft(draft);
+    }
+  }, [authenticated, network, account]);
+
+  // ── Auto-save ───────────────────────────────────────────────────────────
+  // Persist the allowlisted public fields whenever they change, but only
+  // after a draft has been accepted (or once the user has dismissed the
+  // banner) and when there is something worth saving.
+  //
+  // We skip auto-save while the restore banner is still showing — we don't
+  // want to overwrite a richer stored draft with a blank state before the
+  // user has had a chance to restore it.
+  const draftDismissed = pendingDraft === null;
 
   useEffect(() => {
-    if (focusField) {
-      document.getElementById(fields[focusField].id)?.focus();
-      setFocusField(null);
-    }
-  }, [focusField]);
+    if (!authenticated) return;
+    if (!draftDismissed) return;
+    // Only persist when the form has been touched
+    if (!orgId && maintainers.length === 0 && cap === 4) return;
+    saveDraft(network, account, { orgId, maintainers, cap });
+  }, [orgId, maintainers, cap, authenticated, network, account, draftDismissed]);
 
-  function clearError(field: Field) {
-    setSubmitError(null);
-    setErrors((previous) => {
-      const next = { ...previous };
-      delete next[field];
-      return next;
-    });
-  }
-
-  // Debounced GitHub check
+  // ── Debounced GitHub check ───────────────────────────────────────────────
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const triggerGithubCheck = useCallback(
@@ -633,6 +711,26 @@ export function RegisterOrgPage({
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, []);
+
+  // ── Draft restore / discard ──────────────────────────────────────────────
+
+  function handleRestoreDraft() {
+    if (!pendingDraft) return;
+    setOrgId(pendingDraft.orgId);
+    setMaintainers(pendingDraft.maintainers);
+    setCap(pendingDraft.cap);
+    // Rerun GitHub validation for the restored orgId so the user sees an
+    // up-to-date status and the Next button is enabled/disabled correctly.
+    if (pendingDraft.orgId) {
+      triggerGithubCheck(pendingDraft.orgId);
+    }
+    setPendingDraft(null);
+  }
+
+  function handleDiscardDraft() {
+    clearDraft(network, account);
+    setPendingDraft(null);
+  }
 
   // ── Submit ──────────────────────────────────────────────────────────────
   async function handleSubmit() {
@@ -673,7 +771,8 @@ export function RegisterOrgPage({
         return;
       }
 
-      // Success — redirect to org detail page
+      // Success — clear the draft then redirect to org detail page
+      clearDraft(network, account);
       navigate(`/orgs/${encodeURIComponent(orgId)}`);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Network error");
@@ -730,6 +829,13 @@ export function RegisterOrgPage({
   return (
     <main className="register-org" id="main-content" tabIndex={-1}>
       <h1 className="register-org__title">Register Organisation</h1>
+
+      {pendingDraft && (
+        <DraftBanner
+          onRestore={handleRestoreDraft}
+          onDiscard={handleDiscardDraft}
+        />
+      )}
 
       <div className="register-org__header-row">
         <StepBar current={step} />

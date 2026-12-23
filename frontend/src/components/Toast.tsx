@@ -1,16 +1,23 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-export type ToastType = "success" | "error" | "warning" | "info";
+export type ToastType = "success" | "error" | "warning" | "info" | "pending";
+
+/** Matching notices inside this interval share a single dismissible toast. */
+export const TOAST_COALESCE_WINDOW_MS = 2000;
 
 export interface Toast {
   id: number;
   message: string;
   type: ToastType;
   duration: number;
+  count: number;
+  operationId?: string;
 }
 
 interface ToastOptions {
   duration?: number;
+  /** Same-operation notices coalesce; distinct operation IDs remain separate. */
+  operationId?: string;
 }
 
 interface ToastContextValue {
@@ -29,6 +36,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const visibleRef = useRef<Toast[]>([]);
   const queuedRef = useRef<Toast[]>([]);
   const timersRef = useRef(new Map<number, { timeoutId: number; startedAt: number; remaining: number }>());
+  const recentRef = useRef(new Map<string, { id: number; addedAt: number }>());
 
   const clearTimer = useCallback((id: number) => {
     const timer = timersRef.current.get(id);
@@ -59,12 +67,35 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [startTimer]);
 
   const add = useCallback((message: string, type: ToastType = "info", options: ToastOptions = {}) => {
+    const key = `${type}\0${options.operationId ?? message}`;
+    const now = Date.now();
+    const recent = recentRef.current.get(key);
+    if (recent && now - recent.addedAt <= TOAST_COALESCE_WINDOW_MS) {
+      const existing = [...visibleRef.current, ...queuedRef.current].find((item) => item.id === recent.id);
+      if (existing) {
+        const updated = { ...existing, count: existing.count + 1, duration: options.duration ?? existing.duration };
+        visibleRef.current = visibleRef.current.map((item) => item.id === existing.id ? updated : item);
+        queuedRef.current = queuedRef.current.map((item) => item.id === existing.id ? updated : item);
+        setVisibleToasts(visibleRef.current);
+        setQueuedToasts(queuedRef.current);
+        if (visibleRef.current.some((item) => item.id === existing.id)) startTimer(updated);
+        recentRef.current.set(key, { id: existing.id, addedAt: now });
+        return;
+      }
+    }
+
     const toast: Toast = {
       id: ++_nextId,
       message,
       type,
       duration: options.duration ?? 5000,
+      count: 1,
+      operationId: options.operationId,
     };
+    recentRef.current.set(key, { id: toast.id, addedAt: now });
+    for (const [recentKey, value] of recentRef.current) {
+      if (now - value.addedAt > TOAST_COALESCE_WINDOW_MS) recentRef.current.delete(recentKey);
+    }
 
     if (visibleRef.current.length >= 3) {
       queuedRef.current = [...queuedRef.current, toast];
@@ -223,7 +254,14 @@ function ToastItem({
       {toast.type === "pending" && (
         <span className="toast-spinner" aria-hidden="true" />
       )}
-      <span>{toast.message}</span>
+      <span className="toast-message">
+        {toast.message}
+        {toast.count > 1 && (
+          <span className="toast-repeat-count" aria-label={`repeated ${toast.count} times`}>
+            {` (×${toast.count})`}
+          </span>
+        )}
+      </span>
       <button
         className="toast-close"
         onClick={() => onRemove(toast.id)}

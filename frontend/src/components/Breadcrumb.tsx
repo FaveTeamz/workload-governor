@@ -30,48 +30,49 @@ export function Breadcrumb({ items }: BreadcrumbProps) {
     })),
   };
 
+  const useOverflowMenu = items.length > 3;
+  const visibleItems = useOverflowMenu ? [items[0], items[items.length - 1]] : items;
+
+  function renderItem(item: BreadcrumbItem, index: number, isLast: boolean) {
+    const needsTruncation = item.label.length > 40;
+    const truncatedLabel = truncate(item.label);
+    return (
+      <li key={`${index}-${item.label}`} className={`breadcrumb__item${!useOverflowMenu && !isLast && index === visibleItems.length - 2 ? " breadcrumb__item--parent" : ""}${isLast ? " breadcrumb__item--current" : ""}`}>
+        {isLast ? (
+          <span className="breadcrumb__text" aria-current="page" title={needsTruncation ? item.label : undefined}>{truncatedLabel}</span>
+        ) : (
+          <>
+            <Link to={item.path!} className="breadcrumb__link" title={needsTruncation ? item.label : undefined}>{truncatedLabel}</Link>
+            <span className="breadcrumb__separator" aria-hidden="true">/</span>
+          </>
+        )}
+      </li>
+    );
+  }
+
   return (
     <nav className="breadcrumb" aria-label="Breadcrumb">
       <script type="application/ld+json">
         {JSON.stringify(schemaData)}
       </script>
       <ol className="breadcrumb__list">
-        {items.map((item, index) => {
-          const isLast = index === items.length - 1;
-          const isFirstLevel = index === items.length - 2; // one level up
-          const truncatedLabel = truncate(item.label);
-          const needsTruncation = item.label.length > 40;
-
-          return (
-            <li
-              key={index}
-              className={`breadcrumb__item${isFirstLevel ? " breadcrumb__item--parent" : ""}${isLast ? " breadcrumb__item--current" : ""}`}
-            >
-              {isLast ? (
-                <span
-                  className="breadcrumb__text"
-                  aria-current="page"
-                  title={needsTruncation ? item.label : undefined}
-                >
-                  {truncatedLabel}
-                </span>
-              ) : (
-                <>
-                  <Link
-                    to={item.path!}
-                    className="breadcrumb__link"
-                    title={needsTruncation ? item.label : undefined}
-                  >
-                    {truncatedLabel}
-                  </Link>
-                  <span className="breadcrumb__separator" aria-hidden="true">
-                    /
-                  </span>
-                </>
-              )}
+        {useOverflowMenu ? (
+          <>
+            {renderItem(items[0], 0, false)}
+            <li className="breadcrumb__item breadcrumb__overflow">
+              <details>
+                <summary aria-label={`Show ${items.length - 2} earlier pages`}>… <span className="breadcrumb__overflow-count">{items.length - 2} earlier</span></summary>
+                <ol className="breadcrumb__overflow-menu" aria-label="Earlier breadcrumb pages">
+                  {items.slice(1, -1).map((item, index) => <li key={`${index}-${item.label}`}>
+                    {item.path ? <Link to={item.path}>{item.label}</Link> : <span>{item.label}</span>}
+                  </li>)}
+                </ol>
+              </details>
+              <span className="breadcrumb__separator" aria-hidden="true">/</span>
             </li>
-          );
-        })}
+            {renderItem(items[items.length - 1], 1, true)}
+          </>
+        ) : items.map((item, index) => renderItem(item, index, index === items.length - 1))}
       </ol>
     </nav>
   );

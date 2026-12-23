@@ -123,6 +123,7 @@ export class EventIndexer {
   private lastCheckpointLedger = 0;
   private lastCheckpointHash: string | null = null;
   private lastCheckpointTime = Date.now();
+  private lastCompletedCoverageLedger = 0;
   /** Bounded map of confirmed ledger_sequence -> ledger_hash for ancestor resolution (#1022). */
   private ledgerHashHistory = new Map<number, string>();
   private ledgerProvider?: LedgerProvider;
@@ -304,6 +305,15 @@ export class EventIndexer {
         'DELETE FROM contract_events WHERE ledger_seq > $1',
         [ancestorLedger],
       );
+      await client.query(
+        'DELETE FROM indexer_scan_intervals WHERE contract_id = $1 AND start_ledger > $2',
+        [CONTRACT_ID, ancestorLedger],
+      );
+      await client.query(
+        `UPDATE indexer_scan_intervals SET end_ledger = $2
+         WHERE contract_id = $1 AND start_ledger <= $2 AND end_ledger > $2`,
+        [CONTRACT_ID, ancestorLedger],
+      );
 
       // Rewind the persisted checkpoint in indexer_checkpoints
       await saveCheckpoint(CONTRACT_ID, ancestorLedger, ancestorHash, client);
@@ -327,6 +337,8 @@ export class EventIndexer {
     } finally {
       client.release();
     }
+
+    this.lastCompletedCoverageLedger = Math.min(this.lastCompletedCoverageLedger, ancestorLedger);
 
     // Prune invalidated entries from in-memory ledger hash history
     for (const seq of Array.from(this.ledgerHashHistory.keys())) {
@@ -440,8 +452,17 @@ export class EventIndexer {
         resumeLedger = rows[0]?.max_ledger != null ? parseInt(rows[0].max_ledger, 10) : null;
       }
 
+      const coverageResult = await pool.query<{ last_ledger: string | null }>(
+        'SELECT MAX(end_ledger)::text AS last_ledger FROM indexer_scan_intervals WHERE contract_id = $1',
+        [CONTRACT_ID],
+      );
+      this.lastCompletedCoverageLedger = Math.max(
+        Number(coverageResult.rows[0]?.last_ledger ?? 0),
+        resumeLedger ?? 0,
+      );
+
       if (resumeLedger !== null && resumeLedger > 0) {
-        this.cursor = String(resumeLedger);
+        this.cursor = String(Math.max(resumeLedger, this.lastCompletedCoverageLedger));
         this.lastCheckpointLedger = resumeLedger;
         this.lastCheckpointHash = resumeHash;
         if (resumeHash) {
@@ -464,6 +485,18 @@ export class EventIndexer {
 
   // ── Poll loop ────────────────────────────────────────────────────────────
 
+  private async recordCompletedScan(endLedger: number): Promise<void> {
+    const startLedger = this.lastCompletedCoverageLedger + 1;
+    if (!Number.isSafeInteger(endLedger) || endLedger < startLedger || startLedger < 1) return;
+    await pool.query(
+      `INSERT INTO indexer_scan_intervals (contract_id, start_ledger, end_ledger)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (contract_id, start_ledger, end_ledger) DO NOTHING`,
+      [CONTRACT_ID, startLedger, endLedger],
+    );
+    this.lastCompletedCoverageLedger = endLedger;
+  }
+
   private async pollForEvents(): Promise<void> {
     let lastProcessedLedger = this.lastCheckpointLedger;
     while (this.isRunning) {
@@ -481,8 +514,13 @@ export class EventIndexer {
 
         const events = response.events as unknown as RpcEvent[];
 
-        if (events.length === 0 && typeof response.latestLedger === 'number' && lastProcessedLedger > 0) {
-          indexerLedgerLag.set(Math.max(0, response.latestLedger - lastProcessedLedger));
+        if (events.length === 0 && typeof response.latestLedger === 'number') {
+          if (lastProcessedLedger > 0) {
+            indexerLedgerLag.set(Math.max(0, response.latestLedger - lastProcessedLedger));
+          }
+          // A completed empty response proves coverage through the network head,
+          // even though there were no contract events in those ledgers.
+          await this.recordCompletedScan(response.latestLedger);
         }
 
         if (events.length > 0) {
@@ -551,6 +589,14 @@ export class EventIndexer {
               }
               this.lastCheckpointTime = now;
             }
+
+            // A full page may have more events at the final ledger, so it proves
+            // coverage only through the preceding ledger. A short page is complete
+            // through latestLedger, including event-free tail ledgers.
+            const coverageEnd = events.length < 200 && typeof response.latestLedger === 'number'
+              ? Math.max(lastLedger, response.latestLedger)
+              : lastLedger - 1;
+            await this.recordCompletedScan(coverageEnd);
           }
         }
 
@@ -741,6 +787,44 @@ function sleep(ms: number): Promise<void> {
 // ---------------------------------------------------------------------------
 // Module-level singleton helpers
 // ---------------------------------------------------------------------------
+
+export interface IndexerGapReport {
+  from_ledger: number;
+  to_ledger: number;
+  covered_ranges: Array<{ from_ledger: number; to_ledger: number }>;
+  missing_ranges: Array<{ from_ledger: number; to_ledger: number }>;
+}
+
+/** Read completed scan intervals for a bounded window and merge overlaps. */
+export async function getIndexerGapReport(fromLedger: number, toLedger: number): Promise<IndexerGapReport> {
+  const result = await pool.query<{ start_ledger: string; end_ledger: string }>(
+    `SELECT start_ledger::text, end_ledger::text
+     FROM indexer_scan_intervals
+     WHERE contract_id = $1 AND end_ledger >= $2 AND start_ledger <= $3
+     ORDER BY start_ledger ASC
+     LIMIT 5001`,
+    [CONTRACT_ID, fromLedger, toLedger],
+  );
+  if (result.rows.length > 5000) {
+    throw new Error('scan interval result exceeds the bounded diagnostic limit; request a narrower ledger window');
+  }
+  const covered: Array<{ from_ledger: number; to_ledger: number }> = [];
+  for (const row of result.rows) {
+    const from = Math.max(fromLedger, Number(row.start_ledger));
+    const to = Math.min(toLedger, Number(row.end_ledger));
+    const prior = covered[covered.length - 1];
+    if (prior && from <= prior.to_ledger + 1) prior.to_ledger = Math.max(prior.to_ledger, to);
+    else covered.push({ from_ledger: from, to_ledger: to });
+  }
+  const missing: Array<{ from_ledger: number; to_ledger: number }> = [];
+  let cursor = fromLedger;
+  for (const range of covered) {
+    if (cursor < range.from_ledger) missing.push({ from_ledger: cursor, to_ledger: range.from_ledger - 1 });
+    cursor = Math.max(cursor, range.to_ledger + 1);
+  }
+  if (cursor <= toLedger) missing.push({ from_ledger: cursor, to_ledger: toLedger });
+  return { from_ledger: fromLedger, to_ledger: toLedger, covered_ranges: covered, missing_ranges: missing };
+}
 
 let _indexer: EventIndexer | null = null;
 

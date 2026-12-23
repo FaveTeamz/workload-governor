@@ -20,7 +20,7 @@ jobs:
       packages: write
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -39,7 +39,7 @@ jobs:
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
       - name: Build local image for vulnerability scan
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -76,7 +76,8 @@ jobs:
           sarif_file: trivy-results.sarif
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        id: publish
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -84,3 +85,28 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Verify published tags resolve to the built digest
+        env:
+          EXPECTED_DIGEST: ${{ steps.publish.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          SOURCE_REVISION: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_DIGEST" || { echo "Build did not report an image digest" >&2; exit 1; }
+          while IFS= read -r image_ref; do
+            [ -n "$image_ref" ] || continue
+            actual_digest="$(docker buildx imagetools inspect "$image_ref" | awk '/^Digest:/ { print $2; exit }')"
+            if [ "$actual_digest" != "$EXPECTED_DIGEST" ]; then
+              echo "Digest mismatch for $image_ref: expected $EXPECTED_DIGEST, got ${actual_digest:-missing}" >&2
+              exit 1
+            fi
+          done <<< "$IMAGE_TAGS"
+          {
+            echo "## Published container image"
+            echo "- Source revision: \`$SOURCE_REVISION\`"
+            echo "- Immutable digest: \`${IMAGE_NAME}@$EXPECTED_DIGEST\`"
+            echo "- Tags verified:"
+            while IFS= read -r image_ref; do [ -n "$image_ref" ] && echo "  - \`$image_ref\`"; done <<< "$IMAGE_TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"

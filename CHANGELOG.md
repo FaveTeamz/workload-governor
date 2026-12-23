@@ -14,14 +14,17 @@ For guidelines on writing changelog entries see [docs/changelog-guide.md](docs/c
 - Restore Storybook autodocs and provide shared story context. (#1268)
 - Validate contract event topics and data against the XDR ABI before indexing, and preserve rejected events in `indexer_quarantine` for inspection. (#1030)
 - Synchronize Freighter disconnects across tabs and close pending transaction reviews. (#1267)
+- Guide disconnected and unauthorised wallets back to the dashboard. (#1541)
 - Enable sccache for contract compilation and trigger frontend CI for root shared configuration changes. (#1290, #1291)
 - Cancel obsolete pull-request workflow runs without cancelling runs on `main`, and validate source-change changelog entries. (#1297, #1298)
 - Rename Helm chart helpers and defaults to `workload-governor` for consistent Kubernetes resource names. (#1299)
 - Display event history as labeled cards on narrow screens and allow copying full transaction hashes and addresses. (#1271)
+- Explain unavailable issue applications and link to recovery actions. (#1540)
 - Improve workload gauge text contrast and progress announcements. (#1269)
 
 ### Added
 - Add an animated contributor progress ring for weekly completions and daily streak milestones. (#1274)
+- Filter audit records by an inclusive date range in the local timezone. (#1543)
 - Add detailed operational runbook in `docs/runbooks/protocol-upgrade.md` covering Stellar network protocol upgrade handling, testnet verification, WASM rebuilds, and emergency rollback safeguards. (#1123)
 - Add `npm run db:seed` script in `scripts/seed-mock-data.ts` to populate local database with mock organizations, open issues, pending applications, and assignments. (#1122)
 - Document composite unique constraints and checkpoint persistence for event indexer deduplication in `docs/adr/ADR-009-indexer-event-deduplication.md`. (#1121)

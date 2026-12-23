@@ -1,7 +1,7 @@
 import { useActivityStats } from '../hooks/useActivityStats';
 import { ActivityProgressRing } from './ActivityProgressRing';
 import { ActivityChart } from './ActivityChart';
-import { StreakBadge } from './StreakBadge';
+import { StreakBadge, DailyStreakDetails } from './StreakBadge';
 import { Button } from './Button';
 import './ContributorActivity.css';
 
@@ -70,6 +70,7 @@ export function ContributorActivity({
         ) : <StreakBadge activity={activity} />}
       </div>
 
+      {summary && <DailyStreakDetails {...summary} />}
       <ActivityChart activity={activity} />
     </div>
   );

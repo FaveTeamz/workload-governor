@@ -3,6 +3,7 @@ import { pool } from '../db';
 import { getCache, setCache } from '../services/redis';
 import { subscribeToContributorEvents } from '../services/event-bus';
 import { SorobanService } from '../soroban';
+import { areEventStreamsDraining, registerEventStream } from '../services/event-streams';
 
 const router = Router();
 
@@ -25,9 +26,21 @@ function streamContributorEvents(req: Request, res: Response): void {
     return;
   }
 
+  if (areEventStreamsDraining()) {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'server_draining', message: 'Reconnect to another server instance.' });
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  const unregister = registerEventStream(res);
+  if (!unregister) {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({ error: 'server_draining', message: 'Reconnect to another server instance.' });
+    return;
+  }
   res.flushHeaders();
   res.write(': connected\n\n');
 
@@ -39,6 +52,7 @@ function streamContributorEvents(req: Request, res: Response): void {
   req.on('close', () => {
     clearInterval(heartbeat);
     unsubscribe();
+    unregister();
   });
 }
 
@@ -77,13 +91,86 @@ router.get('/contributors/:address/applications', (req: Request, res: Response) 
 });
 
 // GET /contributors/:address/assignments — list assignments for a contributor
-router.get('/contributors/:address/assignments', (req: Request, res: Response) => {
+router.get('/contributors/:address/assignments', async (req: Request, res: Response) => {
   const { address } = req.params;
   if (!isValidStellarAddress(address)) {
     res.status(400).json({ error: 'invalid stellar address format' });
     return;
   }
-  res.json([]);
+  const orgId = req.query.org_id;
+  if (orgId !== undefined && (
+    typeof orgId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(orgId)
+  )) {
+    res.status(400).json({ error: 'invalid_org_id', message: 'org_id must be a valid organization identifier' });
+    return;
+  }
+
+  const pageValue = req.query.page;
+  const limitValue = req.query.limit;
+  const paginated = pageValue !== undefined || limitValue !== undefined;
+  const page = pageValue === undefined ? 1 : Number(pageValue);
+  const limit = limitValue === undefined ? 20 : Number(limitValue);
+  if (paginated && (
+    (pageValue !== undefined && (typeof pageValue !== 'string' || !/^\d+$/.test(pageValue))) ||
+    (limitValue !== undefined && (typeof limitValue !== 'string' || !/^\d+$/.test(limitValue))) ||
+    !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+    !Number.isSafeInteger((page - 1) * limit)
+  )) {
+    res.status(400).json({ error: 'invalid_pagination', message: 'page must be positive and limit must be between 1 and 100' });
+    return;
+  }
+
+  const params: unknown[] = [address];
+  const filters = ['contributor = $1'];
+  if (orgId !== undefined) {
+    params.push(orgId);
+    filters.push(`org_id = $${params.length}`);
+  }
+
+  try {
+    const where = filters.join(' AND ');
+    const count = await pool.query<{ count: string }>(
+      `SELECT COUNT(*) AS count FROM assignments WHERE ${where}`,
+      params,
+    );
+    const total = Number(count.rows[0]?.count ?? 0);
+    const rowsParams = [...params];
+    let pagination = '';
+    if (paginated) {
+      rowsParams.push(limit, (page - 1) * limit);
+      pagination = ` LIMIT $${rowsParams.length - 1} OFFSET $${rowsParams.length}`;
+    }
+    const rows = await pool.query<{ contributor: string; org_id: string; issue_id: number; created_at: string }>(
+      `SELECT contributor, org_id, issue_id, created_at FROM assignments WHERE ${where} ORDER BY created_at DESC${pagination}`,
+      rowsParams,
+    );
+    const issueRows = await pool.query<{ id: number; org_id: string; title: string; status: string }>(
+      'SELECT id, org_id, title, status FROM issues',
+    );
+    const issuesByKey = new Map(issueRows.rows.map((issue) => [`${issue.org_id}:${issue.id}`, issue]));
+    const items = rows.rows.map((row) => {
+      const issue = issuesByKey.get(`${row.org_id}:${row.issue_id}`);
+      return {
+        ...row,
+        title: issue?.title ?? `Issue #${row.issue_id}`,
+        status: 'assigned',
+      };
+    });
+    if (!paginated) {
+      res.json(items);
+      return;
+    }
+    res.json({
+      items,
+      page,
+      limit,
+      total,
+      total_pages: Math.ceil(total / limit),
+      has_more: page * limit < total,
+    });
+  } catch {
+    res.status(500).json({ error: 'failed_to_load_assignments' });
+  }
 });
 
 // GET /contributors/:address/counts — assignment + application counts per org
@@ -177,7 +264,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       completed: Number(r.completed),
     }));
 
-    const { rows: [summary] } = await pool.query<{ streak_days: number; weekly_completed: number }>(
+    const { rows: [summary] } = await pool.query<{ streak_days: number; weekly_completed: number; last_completed_date: string | null }>(
       `WITH today AS (
         SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date AS day
       ), daily AS (
@@ -193,6 +280,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       SELECT COUNT(*) FILTER (
                WHERE latest_day >= today.day - 1 AND ranked.day = latest_day - (position - 1)
              )::int AS streak_days,
+             to_char(MAX(ranked.day), 'YYYY-MM-DD') AS last_completed_date,
              COALESCE(SUM(completed) FILTER (
                WHERE ranked.day >= date_trunc('week', today.day::timestamp)::date
              ), 0)::int AS weekly_completed
@@ -200,7 +288,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       [address],
     );
 
-    res.json({ activity, streakDays: summary.streak_days, weeklyCompleted: summary.weekly_completed });
+    res.json({ activity, streakDays: summary.streak_days, weeklyCompleted: summary.weekly_completed, lastCompletedDate: summary.last_completed_date });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'internal server error';
     res.status(500).json({ error: msg });

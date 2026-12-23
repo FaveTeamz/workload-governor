@@ -883,7 +883,6 @@ fn unit_multisig_admin_operations_succeed() {
 
 #[test]
 fn unit_set_admin_threshold_event_emitted() {
-    use soroban_sdk::testutils::Events;
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     let s1 = Address::generate(&t.env);
@@ -895,10 +894,38 @@ fn unit_set_admin_threshold_event_emitted() {
     signers.push_back(s2.clone());
     t.client.set_admin_threshold(&1u32, &signers);
 
+    use soroban_sdk::{symbol_short, testutils::Events, TryIntoVal};
+
     let events = t.env.events().all();
-    let (_, topics, _): (_, soroban_sdk::Vec<soroban_sdk::Val>, soroban_sdk::Val) =
-        events.last().unwrap();
-    assert_eq!(topics.len(), 3);
+    let policy_events: std::vec::Vec<_> = events
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics
+                .get(1)
+                .unwrap()
+                .try_into_val::<Symbol>(&t.env)
+                .unwrap()
+                == symbol_short!("ms_set")
+        })
+        .collect();
+    assert_eq!(policy_events.len(), 1, "valid threshold change emits one ms_set event");
+    let (_, topics, data) = policy_events[0];
+    let namespace: Symbol = topics.get(0).unwrap().try_into_val(&t.env).unwrap();
+    let name: Symbol = topics.get(1).unwrap().try_into_val(&t.env).unwrap();
+    let event_admin: Address = topics.get(2).unwrap().try_into_val(&t.env).unwrap();
+    let (threshold, signer_count): (u32, u32) = data.try_into_val(&t.env).unwrap();
+    assert_eq!(namespace, symbol_short!("WG"));
+    assert_eq!(name, symbol_short!("ms_set"));
+    assert_eq!(event_admin, admin);
+    assert_eq!((threshold, signer_count), (1, 2));
+
+    let before_rejected_update = events.len();
+    let invalid = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        t.client.set_admin_threshold(&0u32, &signers);
+    }));
+    assert!(invalid.is_err(), "zero threshold must be rejected");
+    let after_rejected_update = t.env.events().all();
+    assert_eq!(after_rejected_update.len(), before_rejected_update);
 }
 
 // ===========================================================================
@@ -916,6 +943,30 @@ fn unit_propose_cap_change_creates_proposal() {
 
     let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
     assert_eq!(proposal_id, 1u32);
+}
+
+#[test]
+fn unit_governance_parameters_match_proposals_without_emitting_events() {
+    use crate::storage::{PROPOSAL_QUORUM_ORGS, PROPOSAL_TTL_LEDGERS};
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+
+    let parameters = t.client.get_governance_parameters();
+    assert_eq!(parameters, (PROPOSAL_TTL_LEDGERS, PROPOSAL_QUORUM_ORGS));
+    let events_before = t.env.events().all().len();
+    assert_eq!(t.client.get_governance_parameters(), parameters);
+    assert_eq!(t.env.events().all().len(), events_before);
+
+    let created_at = t.env.ledger().sequence();
+    let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
+    let proposal = crate::storage::get_proposal(&t.env, proposal_id).unwrap();
+    assert_eq!(proposal.expires_at, created_at + parameters.0);
 }
 
 #[test]
@@ -964,6 +1015,103 @@ fn unit_vote_cap_change_duplicate_vote() {
     let proposal_id = t.client.propose_cap_change(&m1, &org, &20u32);
     t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
     t.client.vote_cap_change(&m1, &org, &proposal_id, &true); // AlreadyVoted
+}
+
+#[test]
+fn unit_vote_cap_change_rejects_votes_after_execution_without_mutation() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let voters: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&t.env)).collect();
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    for voter in &voters {
+        t.client.register_maintainer(&admin, voter, &org);
+    }
+
+    let proposal_id = t.client.propose_cap_change(&voters[0], &org, &20u32);
+    for voter in voters.iter().take(3) {
+        t.client.vote_cap_change(voter, &org, &proposal_id, &true);
+    }
+    t.client.execute_cap_change(&voters[0], &proposal_id);
+    let before = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert!(before.executed);
+    assert_eq!(before.yes_votes, 3);
+    assert_eq!(before.no_votes, 0);
+    assert!(!t.client.has_voted_on_cap_change(&proposal_id, &voters[3]));
+
+    let result = t
+        .client
+        .try_vote_cap_change(&voters[3], &org, &proposal_id, &false);
+    assert_eq!(
+        result,
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            ContractError::ProposalAlreadyExecuted as u32
+        )))
+    );
+    let after = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(after.yes_votes, before.yes_votes);
+    assert_eq!(after.no_votes, before.no_votes);
+    assert!(after.executed);
+    assert!(!t.client.has_voted_on_cap_change(&proposal_id, &voters[3]));
+}
+
+#[test]
+fn unit_cap_change_proposal_snapshot_tracks_state_and_missing_ids_are_read_only() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    for maintainer in [&m1, &m2, &m3] {
+        t.client.register_maintainer(&admin, maintainer, &org);
+    }
+
+    let proposal_id = t.client.propose_cap_change(&m1, &org, &25u32);
+    let proposed = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(proposed.proposer, m1);
+    assert_eq!(proposed.new_global_cap, 25);
+    assert_eq!(proposed.yes_votes, 0);
+    assert_eq!(proposed.no_votes, 0);
+    assert!(!proposed.executed);
+
+    t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    t.client.execute_cap_change(&m1, &proposal_id);
+    let executed = t.client.get_cap_change_proposal(&proposal_id).unwrap();
+    assert_eq!(executed.yes_votes, 3);
+    assert!(executed.executed);
+
+    assert!(t.client.get_cap_change_proposal(&99u32).is_none());
+    assert!(t.client.get_cap_change_proposal(&99u32).is_none());
+}
+
+#[test]
+fn unit_has_voted_on_cap_change_is_scoped_by_proposal_and_maintainer() {
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org);
+    t.client.register_maintainer(&admin, &m2, &org);
+
+    let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
+    let p2 = t.client.propose_cap_change(&m2, &org, &30u32);
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m1));
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&p2, &m1));
+
+    t.client.vote_cap_change(&m1, &org, &p1, &true);
+    t.client.vote_cap_change(&m2, &org, &p2, &false);
+    assert!(t.client.has_voted_on_cap_change(&p1, &m1));
+    assert!(!t.client.has_voted_on_cap_change(&p1, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&p2, &m1));
+    assert!(t.client.has_voted_on_cap_change(&p2, &m2));
+    assert!(!t.client.has_voted_on_cap_change(&99u32, &m1));
 }
 
 #[test]
@@ -1074,11 +1222,172 @@ fn unit_multiple_proposals_independent() {
 }
 
 #[test]
+fn unit_governance_events_correlate_identical_cap_proposals() {
+    use soroban_sdk::{symbol_short, testutils::Events, TryIntoVal};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let executor = Address::generate(&t.env);
+    let org = t.org("gov-events");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org);
+    t.client.register_maintainer(&admin, &m2, &org);
+    t.client.register_maintainer(&admin, &m3, &org);
+
+    // Equal requested caps must still have distinct IDs throughout the event stream.
+    let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
+    let p2 = t.client.propose_cap_change(&m2, &org, &20u32);
+    assert_ne!(p1, p2);
+    t.client.vote_cap_change(&m1, &org, &p1, &true);
+    t.client.vote_cap_change(&m2, &org, &p1, &true);
+    t.client.vote_cap_change(&m3, &org, &p1, &true);
+    t.client.execute_cap_change(&executor, &p1);
+    t.client.vote_cap_change(&m1, &org, &p2, &true);
+    t.client.vote_cap_change(&m2, &org, &p2, &true);
+    t.client.vote_cap_change(&m3, &org, &p2, &true);
+    t.client.execute_cap_change(&executor, &p2);
+
+    let all = t.env.events().all();
+    let proposal_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_prop")
+        })
+        .collect();
+    assert_eq!(proposal_events.len(), 2);
+    let proposal_payloads: std::vec::Vec<(u32, u32)> = proposal_events
+        .iter()
+        .map(|(_, topics, data)| {
+            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+            let (id, requested_cap): (u32, u32) = data.try_into_val(&t.env).unwrap();
+            (id, requested_cap)
+        })
+        .collect();
+    assert_eq!(proposal_payloads, std::vec![(p1, 20), (p2, 20)]);
+
+    let vote_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_vote")
+        })
+        .collect();
+    assert_eq!(vote_events.len(), 6);
+    let expected_voters = [m1.clone(), m2.clone(), m3.clone()];
+    for (index, (_, topics, data)) in vote_events.iter().enumerate() {
+        let (proposal_id, approve): (u32, bool) = data.try_into_val(&t.env).unwrap();
+        assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+        assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), expected_voters[index % 3]);
+        assert_eq!(proposal_id, if index < 3 { p1 } else { p2 });
+        assert!(approve);
+    }
+
+    let execution_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .collect();
+    assert_eq!(execution_events.len(), 2);
+    let execution_payloads: std::vec::Vec<(u32, u32)> = execution_events
+        .iter()
+        .map(|(_, topics, data)| {
+            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+            assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), executor);
+            data.try_into_val(&t.env).unwrap()
+        })
+        .collect();
+    assert_eq!(execution_payloads, std::vec![(p1, 20), (p2, 20)]);
+
+    // A failed execution after an insufficient quorum must not emit cap_exec.
+    let p3 = t.client.propose_cap_change(&m1, &org, &25u32);
+    t.client.vote_cap_change(&m1, &org, &p3, &true);
+    let before_failed_execution = t.env.events().all();
+    let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        t.client.execute_cap_change(&executor, &p3);
+    }));
+    assert!(failed.is_err());
+    let after_failed_execution = t.env.events().all();
+    let exec_count_before = before_failed_execution
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .count();
+    let exec_count_after = after_failed_execution
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .count();
+    assert_eq!(exec_count_after, exec_count_before);
+}
+
+#[test]
 fn unit_governance_default_cap_is_15() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     t.client.initialize(&admin);
     assert_eq!(t.client.get_global_cap(), 15u32);
+}
+
+#[test]
+fn unit_remaining_application_capacity_saturates_without_mutating_state() {
+    use crate::storage::set_global_cap_override;
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("capacity");
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+
+    let count_before = t.client.get_global_application_count(&contributor);
+    let events_before = t.env.events().all().len();
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 13);
+
+    set_global_cap_override(&t.env, 2);
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
+    set_global_cap_override(&t.env, 1);
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
+
+    assert_eq!(t.client.get_global_application_count(&contributor), count_before);
+    assert!(t.client.has_applied(&contributor, &org, &1u32));
+    assert!(t.client.has_applied(&contributor, &org, &2u32));
+    assert_eq!(t.env.events().all().len(), events_before);
+}
+
+// ---------------------------------------------------------------------------
+// UNIT TESTS — #1577: org assignment limit query mirrors enforcement source
+// ---------------------------------------------------------------------------
+
+/// get_org_assignment_limit must return the same constant the assign_issue
+/// guard enforces, must not be affected by global-cap overrides, and must not
+/// emit events (a pure query).
+#[test]
+fn unit_org_assignment_limit_query_matches_enforcement_source() {
+    use crate::storage::set_global_cap_override;
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let org = t.org("limit");
+    t.client.initialize(&admin);
+    let events_before = t.env.events().all().len();
+
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
+    set_global_cap_override(&t.env, 1);
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
+    assert_eq!(t.env.events().all().len(), events_before);
 }
 
 // ---------------------------------------------------------------------------
@@ -2203,4 +2512,406 @@ fn unit_mutant_extend_ttl_bumps_global_count_when_positive() {
         1,
         "global app count must still be 1 after TTL extension (count TTL must have been bumped)"
     );
+}
+
+// ---------------------------------------------------------------------------
+// batch_preview_applications — regression tests (Issue: wallet stale-application preview)
+//
+// Acceptance criteria:
+//   AC1 — Mixed active and absent applications are distinguishable in the result vec.
+//   AC2 — Oversized input (> BATCH_PREVIEW_LIMIT) is rejected with BatchSizeExceeded.
+//   AC3 — The function changes no counters and emits no events.
+// ---------------------------------------------------------------------------
+
+/// AC1a — All-present: every issue the contributor applied for returns `true`.
+#[test]
+fn unit_batch_preview_all_present() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batchpv");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+    t.client.apply_for_issue(&contributor, &org, &3u32);
+
+    let ids = svec![&t.env, 1u32, 2u32, 3u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), true);
+    assert_eq!(results.get(1).unwrap(), true);
+    assert_eq!(results.get(2).unwrap(), true);
+}
+
+/// AC1b — All-absent: a contributor with no applications returns all `false`.
+#[test]
+fn unit_batch_preview_all_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batabsnt");
+
+    t.client.initialize(&admin);
+    // No apply_for_issue calls.
+
+    let ids = svec![&t.env, 10u32, 20u32, 30u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), false);
+    assert_eq!(results.get(1).unwrap(), false);
+    assert_eq!(results.get(2).unwrap(), false);
+}
+
+/// AC1c — Mixed: some present, some absent, in a known order that can be verified
+/// index-by-index.
+#[test]
+fn unit_batch_preview_mixed_present_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batmixed");
+
+    t.client.initialize(&admin);
+    // Apply for issues 5 and 7; leave 6 and 8 absent.
+    t.client.apply_for_issue(&contributor, &org, &5u32);
+    t.client.apply_for_issue(&contributor, &org, &7u32);
+
+    // Query order: [5, 6, 7, 8] — expected: [true, false, true, false]
+    let ids = svec![&t.env, 5u32, 6u32, 7u32, 8u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 4);
+    assert_eq!(results.get(0).unwrap(), true,  "issue 5 should be present");
+    assert_eq!(results.get(1).unwrap(), false, "issue 6 should be absent");
+    assert_eq!(results.get(2).unwrap(), true,  "issue 7 should be present");
+    assert_eq!(results.get(3).unwrap(), false, "issue 8 should be absent");
+}
+
+/// AC1d — Order preservation: the result vec mirrors the input order, not insertion order.
+#[test]
+fn unit_batch_preview_respects_input_order() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batorder");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &100u32);
+    t.client.apply_for_issue(&contributor, &org, &200u32);
+
+    // Query in reverse order: [200, 999, 100] — expected: [true, false, true]
+    let ids = svec![&t.env, 200u32, 999u32, 100u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results.get(0).unwrap(), true,  "200 is at index 0");
+    assert_eq!(results.get(1).unwrap(), false, "999 is absent");
+    assert_eq!(results.get(2).unwrap(), true,  "100 is at index 2");
+}
+
+/// AC1e — Withdrawn application appears as absent in preview.
+/// After withdraw_application, the entry is gone; batch_preview must reflect that.
+#[test]
+fn unit_batch_preview_withdrawn_is_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batwdraw");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &42u32);
+    t.client.withdraw_application(&contributor, &org, &42u32);
+
+    let ids = svec![&t.env, 42u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results.get(0).unwrap(), false, "withdrawn application should be absent");
+}
+
+/// AC1f — Assigned application appears as absent in preview.
+/// assign_issue consumes the application entry, so has_applied becomes false.
+#[test]
+fn unit_batch_preview_assigned_is_absent() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batasgn");
+
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+    t.client.apply_for_issue(&contributor, &org, &10u32);
+    t.client.assign_issue(&maintainer, &contributor, &org, &10u32);
+
+    let ids = svec![&t.env, 10u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results.get(0).unwrap(),
+        false,
+        "assigned (consumed) application should be absent from preview"
+    );
+}
+
+/// AC2a — Exactly BATCH_PREVIEW_LIMIT (15) entries is accepted.
+#[test]
+fn unit_batch_preview_at_limit_accepted() {
+    use soroban_sdk::Vec as SorobanVec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batlim");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..15 {
+        ids.push_back(i);
+    }
+
+    // Should not panic
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(results.len(), 15);
+}
+
+/// AC2b — BATCH_PREVIEW_LIMIT + 1 (16) entries is rejected with BatchSizeExceeded (code 14).
+#[test]
+fn unit_batch_preview_oversized_returns_batch_size_exceeded() {
+    use crate::errors::ContractError;
+    use soroban_sdk::{IntoVal, Vec as SorobanVec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batovsz");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..16 {
+        ids.push_back(i);
+    }
+
+    let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(
+        result,
+        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        "16 issue IDs must be rejected with BatchSizeExceeded (code 14)"
+    );
+}
+
+/// AC2c — Large oversized input (100 entries) is also rejected cleanly.
+#[test]
+fn unit_batch_preview_large_oversized_rejected() {
+    use crate::errors::ContractError;
+    use soroban_sdk::{IntoVal, Vec as SorobanVec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batlgovs");
+
+    t.client.initialize(&admin);
+
+    let mut ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    for i in 0u32..100 {
+        ids.push_back(i);
+    }
+
+    let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
+    assert_eq!(
+        result,
+        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        "100 issue IDs must be rejected with BatchSizeExceeded"
+    );
+}
+
+/// AC3a — batch_preview_applications does not change the global application counter.
+#[test]
+fn unit_batch_preview_does_not_mutate_global_count() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnocnt");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+    t.client.apply_for_issue(&contributor, &org, &2u32);
+
+    let count_before = t.client.get_global_application_count(&contributor);
+
+    let ids = svec![&t.env, 1u32, 2u32, 3u32];
+    let _ = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    let count_after = t.client.get_global_application_count(&contributor);
+    assert_eq!(
+        count_after,
+        count_before,
+        "batch_preview_applications must not change the global application counter"
+    );
+}
+
+/// AC3b — batch_preview_applications emits no events.
+#[test]
+fn unit_batch_preview_emits_no_events() {
+    use soroban_sdk::{testutils::Events, vec as svec};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnoevt");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org, &10u32);
+
+    // Capture event count after setup (initialize + apply produce events).
+    let events_before = t.env.events().all().len();
+
+    let ids = svec![&t.env, 10u32, 99u32];
+    let _ = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    let events_after = t.env.events().all().len();
+    assert_eq!(
+        events_after,
+        events_before,
+        "batch_preview_applications must emit no events"
+    );
+}
+
+/// AC3c — batch_preview_applications does not create application entries for absent issues.
+/// A second call must return the same result, confirming no sentinel was written.
+#[test]
+fn unit_batch_preview_does_not_create_entries() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnocre");
+
+    t.client.initialize(&admin);
+    // Issue 1 is present, issue 99 is absent.
+    t.client.apply_for_issue(&contributor, &org, &1u32);
+
+    let ids = svec![&t.env, 1u32, 99u32];
+
+    // First call
+    let r1 = t.client.batch_preview_applications(&contributor, &org, &ids);
+    // Second call — must return identical results (no side-effects from first call)
+    let r2 = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(r1.get(0).unwrap(), true);
+    assert_eq!(r1.get(1).unwrap(), false);
+    assert_eq!(r2.get(0).unwrap(), true,  "repeated call: issue 1 still present");
+    assert_eq!(r2.get(1).unwrap(), false, "repeated call: issue 99 still absent");
+
+    // Verify the absent issue was not written by the preview
+    assert!(
+        !t.client.has_applied(&contributor, &org, &99u32),
+        "batch_preview must not create an application entry for issue 99"
+    );
+    // Verify the global count is still 1 (only issue 1 was applied)
+    assert_eq!(t.client.get_global_application_count(&contributor), 1);
+}
+
+/// AC3d — batch_preview_applications does not require initialization.
+/// Unlike state-changing functions, this read-only preview works without
+/// require_initialized — the contract may not even be initialized yet, and
+/// absent entries simply return false.
+#[test]
+fn unit_batch_preview_works_without_initialization() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batnoinit");
+
+    // No initialize() call.
+    let ids = svec![&t.env, 1u32, 2u32];
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 2);
+    assert_eq!(results.get(0).unwrap(), false);
+    assert_eq!(results.get(1).unwrap(), false);
+}
+
+/// AC1g — Empty input returns an empty vec without error.
+#[test]
+fn unit_batch_preview_empty_input() {
+    use soroban_sdk::Vec as SorobanVec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org = t.org("batempty");
+
+    t.client.initialize(&admin);
+
+    let ids: SorobanVec<u32> = SorobanVec::new(&t.env);
+    let results = t.client.batch_preview_applications(&contributor, &org, &ids);
+
+    assert_eq!(results.len(), 0, "empty input must return empty result");
+}
+
+/// AC1h — Contributor-isolation: one contributor's applications are invisible
+/// to a preview for a different contributor.
+#[test]
+fn unit_batch_preview_contributor_isolation() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contrib_a = Address::generate(&t.env);
+    let contrib_b = Address::generate(&t.env);
+    let org = t.org("batisolc");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contrib_a, &org, &7u32);
+
+    // Preview for contrib_b — must not see contrib_a's application
+    let ids = svec![&t.env, 7u32];
+    let results = t.client.batch_preview_applications(&contrib_b, &org, &ids);
+
+    assert_eq!(results.get(0).unwrap(), false, "contrib_b has not applied for issue 7");
+}
+
+/// AC1i — Org-isolation: application in org A is invisible when previewing org B.
+#[test]
+fn unit_batch_preview_org_isolation() {
+    use soroban_sdk::vec as svec;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let contributor = Address::generate(&t.env);
+    let org_a = t.org("batisola");
+    let org_b = t.org("batisolb");
+
+    t.client.initialize(&admin);
+    t.client.apply_for_issue(&contributor, &org_a, &5u32);
+
+    // Preview for org_b — must not see the org_a application
+    let ids = svec![&t.env, 5u32];
+    let results = t.client.batch_preview_applications(&contributor, &org_b, &ids);
+
+    assert_eq!(results.get(0).unwrap(), false, "org_b has no application for issue 5");
 }

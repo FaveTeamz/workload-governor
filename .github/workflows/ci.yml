@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -80,7 +80,7 @@ jobs:
       ADMIN_TOKEN: test-admin-token
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -107,6 +107,22 @@ jobs:
 
       - name: Verify build artifact is importable
         run: node -e "require('./dist/index.js'); console.log('artifact OK')"
+
+  helm-chart:
+    name: Helm chart render and rollout checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Lint chart
+        run: helm lint helm/workload-governor
+      - name: Verify chart rendering and config rollout checksum
+        run: scripts/verify-helm-rollout-config.sh
 
   notify-on-failure:
     name: Slack — CI failed
