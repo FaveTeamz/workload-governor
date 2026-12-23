@@ -11,7 +11,7 @@
  * State machine:
  *   idle → loading → ready | not-found | error
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -48,6 +48,8 @@ export interface UseContributorProfileResult {
   state: ProfileState;
   error: string | null;
   refresh: () => void;
+  lastSuccessfulFetch: number | null;
+  isRefreshing: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -61,38 +63,61 @@ export function useContributorProfile(
   const [profile, setProfile] = useState<ContributorProfile | null>(null);
   const [state, setState]     = useState<ProfileState>('idle');
   const [error, setError]     = useState<string | null>(null);
+  const [lastSuccessfulFetch, setLastSuccessfulFetch] = useState<number | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // In-flight request promise, shared across repeated refresh clicks.
+  const inFlightRef = useRef<Promise<void> | null>(null);
 
   const load = useCallback(async () => {
     if (!address) return;
 
+    if (inFlightRef.current) {
+      return inFlightRef.current;
+    }
+
     setState('loading');
+    setIsRefreshing(true);
     setError(null);
 
-    try {
-      const res = await fetch(`${apiBase}/contributors/${encodeURIComponent(address)}`);
+    const request = (async () => {
+      try {
+        const res = await fetch(`${apiBase}/contributors/${encodeURIComponent(address)}`);
 
-      if (res.status === 404) {
-        setState('not-found');
-        setProfile(null);
-        return;
+        if (res.status === 404) {
+          setState('not-found');
+          setProfile(null);
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = await res.json() as ContributorProfile;
+        setProfile(data);
+        setState('ready');
+        setLastSuccessfulFetch(Date.now());
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unknown error');
+        setState('error');
+      } finally {
+        inFlightRef.current = null;
+        setIsRefreshing(false);
       }
+    })();
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      const data = await res.json() as ContributorProfile;
-      setProfile(data);
-      setState('ready');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-      setState('error');
-    }
+    inFlightRef.current = request;
+    return request;
   }, [apiBase, address]);
 
   useEffect(() => {
+    // Changing contributors resets the timestamp and drops any in-flight request.
+    inFlightRef.current = null;
+    setLastSuccessfulFetch(null);
+    setIsRefreshing(false);
     if (address) void load();
   }, [address, load]);
 
-  return { profile, state, error, refresh: load };
+  return { profile, state, error, refresh: load, lastSuccessfulFetch, isRefreshing };
 }

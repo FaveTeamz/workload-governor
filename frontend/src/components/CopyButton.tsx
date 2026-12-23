@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import { useEffect, useRef, type ButtonHTMLAttributes } from 'react';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 
 export interface CopyButtonProps
@@ -20,6 +20,16 @@ export interface CopyButtonProps
    * @default "Copy failed"
    */
   errorLabel?: string;
+  /**
+   * Accessible label for the manual-copy fallback region.
+   * @default "Copy manually"
+   */
+  manualLabel?: string;
+  /**
+   * Accessible label for the dismiss control of the manual-copy fallback.
+   * @default "Dismiss"
+   */
+  dismissLabel?: string;
 }
 
 /**
@@ -35,22 +45,46 @@ export function CopyButton({
   label = 'Copy',
   copiedLabel = 'Copied',
   errorLabel = 'Copy failed',
+  manualLabel = 'Copy manually',
+  dismissLabel = 'Dismiss',
   className = '',
   title,
   'aria-label': ariaLabel,
   ...rest
 }: CopyButtonProps) {
-  const { copy, copied, error } = useCopyToClipboard();
+  const { copy, copied, error, manualCopy, clearManualCopy, manualCopyRef } = useCopyToClipboard();
+  const fallbackInputRef = useRef<HTMLInputElement | null>(null);
 
-  const effectiveLabel = error ? errorLabel : copied ? copiedLabel : label;
+  const effectiveLabel = manualCopy ? manualLabel : error ? errorLabel : copied ? copiedLabel : label;
   const effectiveTitle = title ?? effectiveLabel;
   const effectiveAriaLabel = ariaLabel ?? effectiveLabel;
+
+  // Auto-focus and select the fallback value so the user can copy it with the keyboard.
+  useEffect(() => {
+    if (!manualCopy) return;
+    const input = fallbackInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [manualCopy]);
+
+  const setFallbackRef = (node: HTMLInputElement | null) => {
+    fallbackInputRef.current = node;
+    if (manualCopyRef) {
+      manualCopyRef.current = node;
+    }
+  };
 
   return (
     <>
       <button
         type="button"
-        className={['copy-btn', copied ? 'copy-btn--copied' : '', error ? 'copy-btn--error' : '', className]
+        className={[
+          'copy-btn',
+          copied ? 'copy-btn--copied' : '',
+          error || manualCopy ? 'copy-btn--error' : '',
+          className,
+        ]
           .filter(Boolean)
           .join(' ')}
         title={effectiveTitle}
@@ -58,8 +92,33 @@ export function CopyButton({
         onClick={() => copy(text)}
         {...rest}
       >
-        {copied ? <CheckIcon /> : error ? <ErrorIcon /> : <CopyIcon />}
+        {copied ? <CheckIcon /> : error || manualCopy ? <ErrorIcon /> : <CopyIcon />}
       </button>
+
+      {manualCopy && (
+        <span className="copy-btn__manual" role="group" aria-label={manualLabel}>
+          <input
+            ref={setFallbackRef}
+            type="text"
+            readOnly
+            value={manualCopy.value}
+            aria-label={manualLabel}
+            className="copy-btn__manual-input"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <button
+            type="button"
+            className="copy-btn__manual-dismiss"
+            aria-label={dismissLabel}
+            title={dismissLabel}
+            onClick={() => {
+              clearManualCopy();
+            }}
+          >
+            ×
+          </button>
+        </span>
+      )}
 
       {/*
        * aria-live region: always in the DOM so assistive technologies
@@ -84,7 +143,13 @@ export function CopyButton({
           borderWidth: 0,
         }}
       >
-        {copied ? copiedLabel : error ? `${errorLabel}: ${error.message}` : ''}
+        {copied
+          ? copiedLabel
+          : manualCopy
+            ? `${errorLabel}: ${manualCopy.reason}`
+            : error
+              ? `${errorLabel}: ${error.message}`
+              : ''}
       </span>
     </>
   );
