@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, it, expect } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { AuditLogPage, AuditLogRecord } from "./AuditLogPage";
 
 const testLogs: AuditLogRecord[] = [
@@ -24,6 +24,12 @@ const testLogs: AuditLogRecord[] = [
 ];
 
 describe("AuditLogPage (Issue #855 / FE-020)", () => {
+  afterEach(() => {
+    window.history.replaceState({}, "", "/");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it("renders both desktop table and mobile cards container for responsive media query handling", () => {
     render(<AuditLogPage initialLogs={testLogs} />);
 
@@ -47,7 +53,7 @@ describe("AuditLogPage (Issue #855 / FE-020)", () => {
     expect(screen.getAllByText("org.cap.update").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("GBXXX1ABCDEFGHIJKLMNO12345").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("stellar-org").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("- cap: 4\n+ cap: 6").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/- cap: 4\s*\+ cap: 6/).length).toBeGreaterThanOrEqual(1);
   });
 
   it("renders clean cards on mobile with all audit fields legible and structured", () => {
@@ -58,7 +64,7 @@ describe("AuditLogPage (Issue #855 / FE-020)", () => {
 
     const diffs = screen.getAllByTestId("audit-log-card-diff");
     expect(diffs.length).toBe(2);
-    expect(diffs[0]).toHaveTextContent("- cap: 4\n+ cap: 6");
+    expect(diffs[0]).toHaveTextContent(/- cap: 4\s*\+ cap: 6/);
   });
 
   it("displays empty state when no audit records are present", () => {
@@ -70,5 +76,30 @@ describe("AuditLogPage (Issue #855 / FE-020)", () => {
   it("displays log count badge accurately", () => {
     render(<AuditLogPage initialLogs={testLogs} />);
     expect(screen.getByTestId("audit-log-count")).toHaveTextContent("2");
+  });
+
+  it("copies a URL containing only the encoded stable record ID and resolves it after loading", async () => {
+    const clipboardWrite = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboardWrite } });
+    const selectedLog = { ...testLogs[0], id: "audit/record-1", diff: "sensitive payload" };
+    window.history.replaceState({}, "", "/audit/audit%2Frecord-1");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [selectedLog] }) } as Response));
+    render(<AuditLogPage />);
+    const selectedRows = (await screen.findAllByTestId("audit-log-row")).filter((row) => row.getAttribute("data-selected") === "true");
+    expect(selectedRows).toHaveLength(1);
+    expect(global.fetch).toHaveBeenCalledWith("/api/audit");
+    fireEvent.click(screen.getAllByRole("button", { name: "Copy link to audit record audit/record-1" })[0]);
+    await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith(`${window.location.origin}/audit/audit%2Frecord-1`));
+    expect(clipboardWrite.mock.calls[0][0]).not.toContain("sensitive payload");
+    expect(within(selectedRows[0]).getByText("org.cap.update")).toBeInTheDocument();
+  });
+
+  it("shows a recoverable message when the linked entry is unavailable", () => {
+    window.history.replaceState({}, "", "/audit/deleted-entry");
+    render(<AuditLogPage initialLogs={testLogs} />);
+    expect(screen.getByTestId("audit-log-entry-missing")).toHaveTextContent("not available");
+    fireEvent.click(screen.getByRole("button", { name: "Return to audit log" }));
+    expect(window.location.pathname).toBe("/audit");
+    expect(screen.queryByTestId("audit-log-entry-missing")).not.toBeInTheDocument();
   });
 });
