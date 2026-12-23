@@ -348,3 +348,29 @@
     grid-template-columns: 1fr;
   }
 }
+
+.registration-errors {
+  padding: 1rem;
+  margin-bottom: 1.25rem;
+  border-inline-start: .25rem solid currentColor;
+  border-radius: .375rem;
+  color: var(--color-status-error);
+  background: var(--color-background-elevated);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.registration-errors ul {
+  margin-top: .5rem;
+  padding-inline-start: 1.25rem;
+}
+
+.registration-errors a {
+  color: inherit;
+  text-underline-offset: .2em;
+}
+
+.registration-errors:focus {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
