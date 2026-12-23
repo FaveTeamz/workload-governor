@@ -16,6 +16,7 @@ This FAQ answers the most common questions from contributors using the Alignment
 8. [Why can I only hold 4 active assignments in one organisation?](#8-why-can-i-only-hold-4-active-assignments-in-one-organisation)
 9. [Can I apply to issues in multiple organisations at once?](#9-can-i-apply-to-issues-in-multiple-organisations-at-once)
 10. [I was assigned but the issue shows "open" again — why?](#10-i-was-assigned-but-the-issue-shows-open-again--why)
+11. [Delayed assignment checklist](#delayed-assignment-checklist)
 
 ---
 
@@ -212,6 +213,45 @@ If an issue that you were assigned to now shows as "open" again, one of the foll
 4. **Counter inconsistency** — in rare cases a migration or tooling bug can leave the on-chain state inconsistent. If you believe your assignment was incorrectly removed, contact the platform maintainers with your contributor address and the `(org_id, issue_id)` pair so they can run `check_consistency` on the contract.
 
 ---
+
+## Delayed assignment checklist
+
+An application records your interest. Only a maintainer's assignment gives
+you the issue. Use the issue page and, if available, a transaction receipt
+or a Stellar explorer for the deployment's network.
+
+1. **Right organisation?** Match the selected organisation, repository,
+   issue number and connected account. Switch if needed and reload.
+2. **Right network?** Compare the wallet and explorer network with the
+   project deployment (testnet or mainnet). If unsure, ask the maintainer
+   before signing anything.
+3. **Which action succeeded?** If only the application succeeded, wait for
+   selection or check [application expiry](#5-why-was-my-application-not-found-after-it-expired).
+   If a maintainer confirmed assignment but you lack its receipt, ask them
+   to verify the assignment transaction.
+4. **Assignment transaction status?** If pending, wait for confirmation
+   without resubmitting. If failed, send the maintainer the redacted error
+   and check [assignment limits](#8-why-can-i-only-hold-4-active-assignments-in-one-organisation).
+   If successful, confirm the issue and recipient match.
+5. **Still missing?** The dashboard index can lag behind the ledger.
+   Refresh after the next sync, or after a few minutes if no sync time is
+   shown. If still missing, contact the organisation maintainer with the
+   report below. If it disappeared after being visible, also check
+   [reopened issues](#10-i-was-assigned-but-the-issue-shows-open-again--why).
+
+Never share private keys, seed phrases, access tokens, cookies or raw logs.
+Remove sensitive details from screenshots and omit any public transaction
+hash you do not want linked to your account.
+
+```text
+Organisation / public issue URL:
+Network / masked account (GABC…1234):
+Action (application or assignment) / UTC time:
+Transaction status / optional public hash:
+Expected status / dashboard status:
+Last refresh (UTC) / checks completed:
+Redacted error code, if any:
+```
 
 ## Still stuck?
 
