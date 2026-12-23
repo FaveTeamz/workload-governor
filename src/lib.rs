@@ -547,9 +547,14 @@ impl WorkloadGovernor {
     ///
     /// - Requires the caller to be a registered maintainer (for `org_id`).
     /// - Panics with `ProposalNotFound` if the proposal does not exist.
+    /// - Panics with `ProposalAlreadyExecuted` if it has already executed.
     /// - Panics with `ProposalExpired` if the proposal TTL has elapsed.
     /// - Panics with `AlreadyVoted` if the caller has already voted.
-    /// - Emits `CapVoted`.
+    /// - Emits `CapVoted` when the vote is accepted.
+    ///
+    /// Error precedence after authorization is: missing proposal, already
+    /// executed, expired, then duplicate vote. A rejected call does not write
+    /// vote markers, change tallies, or emit an event.
     pub fn vote_cap_change(
         env: Env,
         maintainer: Address,
@@ -568,6 +573,10 @@ impl WorkloadGovernor {
             Some(p) => p,
             None => panic_with_error!(env, ContractError::ProposalNotFound),
         };
+
+        if proposal.executed {
+            panic_with_error!(env, ContractError::ProposalAlreadyExecuted);
+        }
 
         if env.ledger().sequence() > proposal.expires_at {
             panic_with_error!(env, ContractError::ProposalExpired);
@@ -636,6 +645,28 @@ impl WorkloadGovernor {
     // -----------------------------------------------------------------------
     // Read-only query functions — no storage mutations, no events
     // -----------------------------------------------------------------------
+
+    /// Returns a proposal snapshot, or `None` if the ID is unknown or its
+    /// temporary-storage entry has expired. This query does not create or
+    /// extend storage entries.
+    pub fn get_cap_change_proposal(
+        env: Env,
+        proposal_id: u32,
+    ) -> Option<storage::GovernanceProposal> {
+        storage::get_proposal(&env, proposal_id)
+    }
+
+    /// Returns whether `maintainer` has voted on `proposal_id`.
+    /// Unknown and expired proposals return `false`; vote markers are scoped
+    /// to both proposal ID and maintainer. This query requires no auth and
+    /// does not create or extend storage entries.
+    pub fn has_voted_on_cap_change(
+        env: Env,
+        proposal_id: u32,
+        maintainer: Address,
+    ) -> bool {
+        storage::has_voted(&env, proposal_id, &maintainer)
+    }
 
     /// Returns the contributor's current global pending-application count (0 if absent/expired).
     pub fn get_global_application_count(env: Env, contributor: Address) -> u32 {
