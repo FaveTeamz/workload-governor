@@ -1,3 +1,4 @@
+import { LanguageSelector } from "./components/LanguageSelector";
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -161,6 +162,7 @@ export default function App() {
               <span className="app-logo" aria-hidden="true">⚙</span>
               <h1>WorkloadGovernor</h1>
               <GetStartedButton />
+              <LanguageSelector />
               <ThemeToggle />
             </header>
 
