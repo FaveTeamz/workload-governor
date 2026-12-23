@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import type { MonthlyActivity } from '../hooks/useActivityStats';
 
 // ---------------------------------------------------------------------------
@@ -54,6 +55,8 @@ export interface ActivityChartProps {
  * its container width automatically. No JS resize observer required.
  */
 export function ActivityChart({ activity }: ActivityChartProps) {
+  const [expanded, setExpanded] = useState(false);
+  const tableId = useId();
   if (activity.length === 0) {
     return (
       <section className="activity-chart" aria-label="Monthly activity chart">
@@ -61,6 +64,14 @@ export function ActivityChart({ activity }: ActivityChartProps) {
       </section>
     );
   }
+
+  const totals = activity.map(m => m.applied + m.assigned + m.completed);
+  const total = totals.reduce((sum, count) => sum + count, 0);
+  const peak = Math.max(...totals);
+  const peaks = activity.filter((_, index) => totals[index] === peak);
+  const period = activity.length === 1
+    ? activity[0].month
+    : `${activity[0].month} – ${activity[activity.length - 1].month}`;
 
   const maxVal = Math.max(
     1, // avoid division by zero when all values are 0
@@ -85,7 +96,13 @@ export function ActivityChart({ activity }: ActivityChartProps) {
 
   return (
     <section className="activity-chart" aria-label="Monthly activity bar chart">
-      {/* Visible SVG chart */}
+      <p role="status">
+        <strong>{period}</strong> · {total} {total === 1 ? 'event' : 'events'} across all three series.
+        {total > 0 && (
+          <> {peaks.length === 1 ? 'Highest month' : 'Tied for highest'} ({peak}){' '}
+            {peaks.map(m => m.month).join(', ')}.</>
+        )}
+      </p>
       <svg
         viewBox={`0 0 ${svgWidth} ${SVG_HEIGHT}`}
         width="100%"
@@ -178,28 +195,33 @@ export function ActivityChart({ activity }: ActivityChartProps) {
         ))}
       </div>
 
-      {/* Screen-reader accessible data table (visually hidden) */}
-      <table className="sr-only" aria-label="Monthly activity data">
-        <caption>Activity counts by month for the last 12 months</caption>
-        <thead>
-          <tr>
-            <th scope="col">Month</th>
-            <th scope="col">Applied</th>
-            <th scope="col">Assigned</th>
-            <th scope="col">Completed</th>
-          </tr>
-        </thead>
-        <tbody>
-          {activity.map((m) => (
-            <tr key={m.month}>
-              <th scope="row">{m.month}</th>
-              <td>{m.applied}</td>
-              <td>{m.assigned}</td>
-              <td>{m.completed}</td>
+      <button type="button" className="btn btn-ghost" aria-expanded={expanded}
+        aria-controls={tableId} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Hide' : 'Show'} monthly values
+      </button>
+      <div id={tableId} style={{ overflowX: 'auto' }}>
+        <table className={expanded ? undefined : 'sr-only'} style={{ width: expanded ? '100%' : undefined, textAlign: 'center' }} aria-label="Monthly activity data">
+          <caption>Activity counts by month</caption>
+          <thead>
+            <tr>
+              <th scope="col">Month</th>
+              <th scope="col">Applied</th>
+              <th scope="col">Assigned</th>
+              <th scope="col">Completed</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {activity.map((m) => (
+              <tr key={m.month}>
+                <th scope="row">{m.month}</th>
+                <td>{m.applied}</td>
+                <td>{m.assigned}</td>
+                <td>{m.completed}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
