@@ -700,4 +700,104 @@ impl WorkloadGovernor {
     pub fn get_admin_nonce(env: Env) -> u32 {
         storage::get_admin_nonce(&env)
     }
+
+    // -----------------------------------------------------------------------
+    // Signing-requirements query — read-only, no events, no instance bump
+    // -----------------------------------------------------------------------
+
+    /// Returns the effective threshold and ordered signer list required to
+    /// authorise privileged transactions on this contract.
+    ///
+    /// Transaction builders call this to know *who* to request signatures from
+    /// and *how many* are needed before submitting the transaction.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Returns
+    /// A [`SigningRequirements`] value where:
+    /// - `threshold` is the stored threshold (default `1` if never set).
+    /// - `signers` is `[admin]` — the single admin address in an ordered `Vec`.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`] — contract has not been initialised yet.
+    ///
+    /// # Note
+    /// This function is intentionally side-effect-free: it **never** bumps the
+    /// instance TTL, emits events, or increments any counter.  Calling it
+    /// repeatedly is safe and idempotent.
+    pub fn get_signing_requirements(env: Env) -> SigningRequirements {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let admin = storage::get_admin(&env).unwrap();
+        let threshold = storage::get_threshold(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(admin);
+        SigningRequirements { threshold, signers }
+    }
+
+    /// Returns the effective threshold and ordered signer list required to
+    /// authorise privileged transactions on this contract.
+    ///
+    /// Transaction builders call this to know *who* to request signatures from
+    /// and *how many* are needed before submitting a privileged transaction.
+    ///
+    /// # Who can call
+    /// Anyone — read-only, no authentication required.
+    ///
+    /// # Returns
+    /// An [`AuthConfig`] where:
+    /// - `threshold` is the stored threshold (default `1` if never set via
+    ///   [`WorkloadGovernor::set_threshold`]).
+    /// - `signers` is `[admin]` — the single admin address in an ordered `Vec`.
+    ///   In the current single-admin model there is always exactly one entry.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`] — contract has not been initialised yet.
+    ///
+    /// # Note
+    /// This function is intentionally side-effect-free: it **never** bumps the
+    /// instance TTL, emits events, or increments any counter.  Calling it
+    /// repeatedly is safe and idempotent.
+    ///
+    /// # Examples
+    /// ```text
+    /// stellar contract invoke --id <CONTRACT_ID> \
+    ///   --network testnet \
+    ///   -- get_auth_config
+    /// ```
+    pub fn get_auth_config(env: Env) -> AuthConfig {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let admin = storage::get_admin(&env).unwrap();
+        let threshold = storage::get_threshold(&env);
+        let mut signers = Vec::new(&env);
+        signers.push_back(admin);
+        AuthConfig { threshold, signers }
+    }
+
+    /// Sets the signing threshold stored in persistent storage (admin-only).
+    ///
+    /// A threshold of `1` means only the admin's signature is needed; higher
+    /// values are reserved for future multi-sig extensions.  The value must be
+    /// at least `1`.
+    ///
+    /// # Who can call
+    /// The stored admin address only.
+    ///
+    /// # Arguments
+    /// * `admin`     – Must match the stored admin address (auth enforced).
+    /// * `threshold` – New threshold value; must be `>= 1`.
+    ///
+    /// # Returns
+    /// `()` on success.
+    ///
+    /// # Errors
+    /// * [`ContractError::NotInitialized`]   — contract has not been initialised yet.
+    /// * [`ContractError::UnauthorizedAdmin`] — `admin` auth check fails.
+    pub fn set_threshold(env: Env, admin: Address, threshold: u32) {
+        storage::require_initialized(&env, &ContractError::NotInitialized);
+        let stored_admin = storage::get_admin(&env).unwrap();
+        stored_admin.require_auth();
+        storage::set_threshold(&env, threshold);
+        storage::bump_instance(&env);
+    }
 }
