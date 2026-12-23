@@ -165,4 +165,37 @@ describe("ActiveAssignmentsDashboard", () => {
     expect(screen.getAllByText("stellar-org").length).toBeGreaterThan(0);
     expect(screen.queryByText("empty-org")).not.toBeInTheDocument();
   });
+
+  it("keeps workload totals stable when groups collapse and restores the flat list", async () => {
+    mockClient.list_orgs.mockResolvedValue(["stellar-org", "meridian-dao"]);
+    mockClient.get_org_assignment_count.mockImplementation(
+      async (_c, org) => (org === "stellar-org" ? 2 : 1)
+    );
+    mockClient.list_org_assignments.mockImplementation(async (_c, org) =>
+      org === "stellar-org"
+        ? [
+            { issue_id: "42", date: "2026-06-01" },
+            { issue_id: "99", date: "2026-06-10" },
+          ]
+        : [{ issue_id: "7", date: "2026-06-20" }]
+    );
+
+    render(<ActiveAssignmentsDashboard contributor={CONTRIBUTOR} />);
+    await screen.findByTestId("active-assignments-dashboard");
+
+    expect(screen.getByText("3 active assignments")).toBeInTheDocument();
+    const group = screen.getAllByText("stellar-org")[0].closest("details");
+    expect(group).toHaveAttribute("open");
+    await userEvent.click(screen.getAllByText("stellar-org")[0].closest("summary")!);
+    expect(group).not.toHaveAttribute("open");
+    expect(screen.getByText("3 active assignments")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "All assignments" }));
+    expect(screen.getAllByText(/^#(42|99|7)$/)).toHaveLength(3);
+    expect(screen.getByText("3 active assignments")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "By organization" }));
+    expect(screen.getAllByText(/^#(42|99|7)$/)).toHaveLength(3);
+    expect(screen.getByText("3 active assignments")).toBeInTheDocument();
+  });
 });
