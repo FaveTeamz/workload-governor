@@ -343,6 +343,9 @@ impl WorkloadGovernor {
     ///
     /// Validates the complete list before changing storage, then updates the global
     /// application count once and emits one `ApplicationWithdrawn` event per item.
+    /// Repeating the same `(org_id, issue_id)` pair returns `DuplicateApplication`
+    /// before any entry, count, or event is changed. Distinct pairs are processed
+    /// in input order.
     pub fn batch_withdraw_applications(
         env: Env,
         contributor: Address,
@@ -664,6 +667,17 @@ impl WorkloadGovernor {
         storage::set_global_cap_override(&env, new_cap);
         storage::bump_instance(&env);
         events::emit_cap_changed(&env, &executor, proposal_id, new_cap);
+    }
+
+    /// Returns `(proposal_lifetime_ledgers, quorum_votes)` for cap governance.
+    /// A proposal remains votable/executable through its `expires_at` ledger;
+    /// it expires only when the current ledger sequence is greater than that
+    /// value. This query does not read or modify storage and emits no event.
+    pub fn get_governance_parameters(_env: Env) -> (u32, u32) {
+        (
+            storage::PROPOSAL_TTL_LEDGERS,
+            storage::PROPOSAL_QUORUM_ORGS,
+        )
     }
 
     // -----------------------------------------------------------------------
