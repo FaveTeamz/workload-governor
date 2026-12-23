@@ -44,7 +44,6 @@ pub enum ContractError {
 
     // #828 SC-003 — Admin nonce / replay protection
     /// The provided expected_nonce does not match the current on-chain admin nonce.
-    /// This indicates a stale or replayed authorisation attempt.
     StaleAdminNonce               = 20,
 
     /// Organization IDs must contain between 2 and 32 characters.
@@ -56,4 +55,11 @@ pub enum ContractError {
 
     /// The proposal has already been executed and can no longer receive votes.
     ProposalAlreadyExecuted       = 23,
+
+    // #1580 — Governance hardening
+    /// The current ledger plus the governance voting duration exceeds `u32`.
+    ProposalDeadlineOverflow      = 24,
+
+    /// A second maintainer from the same organisation tried to vote on a proposal.
+    OrganizationAlreadyVoted      = 25,
 }
