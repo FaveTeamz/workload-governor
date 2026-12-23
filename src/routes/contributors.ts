@@ -177,7 +177,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       completed: Number(r.completed),
     }));
 
-    const { rows: [summary] } = await pool.query<{ streak_days: number; weekly_completed: number }>(
+    const { rows: [summary] } = await pool.query<{ streak_days: number; weekly_completed: number; last_completed_date: string | null }>(
       `WITH today AS (
         SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date AS day
       ), daily AS (
@@ -193,6 +193,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       SELECT COUNT(*) FILTER (
                WHERE latest_day >= today.day - 1 AND ranked.day = latest_day - (position - 1)
              )::int AS streak_days,
+             to_char(MAX(ranked.day), 'YYYY-MM-DD') AS last_completed_date,
              COALESCE(SUM(completed) FILTER (
                WHERE ranked.day >= date_trunc('week', today.day::timestamp)::date
              ), 0)::int AS weekly_completed
@@ -200,7 +201,7 @@ router.get('/:address/activity', async (req: Request, res: Response) => {
       [address],
     );
 
-    res.json({ activity, streakDays: summary.streak_days, weeklyCompleted: summary.weekly_completed });
+    res.json({ activity, streakDays: summary.streak_days, weeklyCompleted: summary.weekly_completed, lastCompletedDate: summary.last_completed_date });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'internal server error';
     res.status(500).json({ error: msg });

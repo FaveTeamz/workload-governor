@@ -97,3 +97,28 @@ export function StreakBadge({ activity }: StreakBadgeProps) {
     </div>
   );
 }
+
+// Daily streaks come from the API. Monthly totals cannot identify a completion day.
+export function DailyStreakDetails({ streakDays, lastCompletedDate }: {
+  streakDays: number;
+  lastCompletedDate?: string | null;
+}) {
+  return (
+    <details>
+      <summary style={{ cursor: 'pointer', paddingBlock: '0.5rem' }}>
+        {streakDays === 0
+          ? 'Complete an assignment today to start a streak'
+          : `How your ${streakDays}-day streak works`}
+      </summary>
+      <p>
+        Complete at least one assignment per day. Each day starts at midnight UTC.
+        Yesterday’s streak stays active through today. Missing a full UTC day resets it.
+      </p>
+      <p>
+        {lastCompletedDate ? (
+          <>Last completion on <time dateTime={lastCompletedDate}>{lastCompletedDate}</time> (UTC).</>
+        ) : lastCompletedDate === null ? 'No completions yet.' : 'Last completion date unavailable.'}
+      </p>
+    </details>
+  );
+}
