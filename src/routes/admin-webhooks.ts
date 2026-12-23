@@ -66,7 +66,7 @@ function parseCursor(value: unknown): DeadLetterCursor | null | false {
   }
 }
 
-function encodeCursor(row: DeadLetterRow): string {
+function encodeCursor(row: Pick<DeadLetterRow, 'created_at' | 'id'>): string {
   const createdAt = row.created_at instanceof Date
     ? row.created_at.toISOString()
     : new Date(row.created_at).toISOString();
@@ -133,7 +133,7 @@ router.get('/dlq', async (req: Request, res: Response) => {
 
     if (result.rows.length > 0 || cursor) {
       const hasMore = result.rows.length > limit;
-      const entries = result.rows.slice(0, limit);
+      const entries = result.rows.slice(0, limit).map(({ secret: _secret, ...entry }) => entry);
       return res.json({
         queue: DLQ_KEY,
         entries,
@@ -157,7 +157,8 @@ router.get('/dlq', async (req: Request, res: Response) => {
       queue: DLQ_KEY,
       entries: entries.flatMap((entry) => {
         try {
-          return [JSON.parse(entry) as Omit<DeadLetterRow, 'id' | 'created_at' | 'secret'>];
+          const { secret: _secret, ...safeEntry } = JSON.parse(entry) as DeadLetterRow;
+          return [safeEntry];
         } catch {
           return [];
         }

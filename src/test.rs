@@ -928,13 +928,12 @@ fn unit_set_admin_threshold_event_emitted() {
     assert_eq!(event_admin, admin);
     assert_eq!((threshold, signer_count), (1, 2));
 
-    let before_rejected_update = events.len();
     let invalid = panic::catch_unwind(panic::AssertUnwindSafe(|| {
         t.client.set_admin_threshold(&0u32, &signers);
     }));
     assert!(invalid.is_err(), "zero threshold must be rejected");
     let after_rejected_update = t.env.events().all();
-    assert_eq!(after_rejected_update.len(), before_rejected_update);
+    assert_eq!(after_rejected_update.len(), 0);
 }
 
 // ===========================================================================
@@ -965,7 +964,6 @@ fn unit_redundant_default_cap_proposal_does_not_allocate_or_emit() {
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &maintainer, &org);
 
-    let event_count = t.env.events().all().len();
     assert_eq!(
         t.client
             .try_propose_cap_change(&maintainer, &org, &crate::storage::GLOBAL_APP_LIMIT),
@@ -973,7 +971,7 @@ fn unit_redundant_default_cap_proposal_does_not_allocate_or_emit() {
             ContractError::RedundantCapProposal as u32
         )))
     );
-    assert_eq!(t.env.events().all().len(), event_count);
+    assert_eq!(t.env.events().all().len(), 0);
     assert_eq!(
         t.client.try_propose_cap_change(&maintainer, &org, &20u32),
         Ok(Ok(1u32))
@@ -1074,7 +1072,7 @@ fn unit_governance_parameters_match_proposals_without_emitting_events() {
 
     let created_at = t.env.ledger().sequence();
     let proposal_id = t.client.propose_cap_change(&maintainer, &org, &20u32);
-    let proposal = crate::storage::get_proposal(&t.env, proposal_id).unwrap();
+    let proposal = t.client.get_cap_change_proposal(&proposal_id).unwrap();
     assert_eq!(proposal.expires_at, created_at + parameters.0);
 }
 
@@ -1152,13 +1150,14 @@ fn unit_vote_cap_change_rejects_votes_after_execution_without_mutation() {
     let voters: std::vec::Vec<Address> = (0..4).map(|_| Address::generate(&t.env)).collect();
     let org = t.org("gov");
     t.client.initialize(&admin);
-    for voter in &voters {
-        t.client.register_maintainer(&admin, voter, &org);
+    let orgs = [org.clone(), t.org("gov2"), t.org("gov3"), org.clone()];
+    for (voter, group) in voters.iter().zip(&orgs) {
+        t.client.register_maintainer(&admin, voter, group);
     }
 
     let proposal_id = t.client.propose_cap_change(&voters[0], &org, &20u32);
-    for voter in voters.iter().take(3) {
-        t.client.vote_cap_change(voter, &org, &proposal_id, &true);
+    for (voter, group) in voters.iter().zip(&orgs).take(3) {
+        t.client.vote_cap_change(voter, group, &proposal_id, &true);
     }
     t.client.execute_cap_change(&voters[0], &proposal_id);
     let before = t.client.get_cap_change_proposal(&proposal_id).unwrap();
@@ -1192,8 +1191,8 @@ fn unit_cap_change_proposal_snapshot_tracks_state_and_missing_ids_are_read_only(
     let m3 = Address::generate(&t.env);
     let org = t.org("gov");
     t.client.initialize(&admin);
-    for maintainer in [&m1, &m2, &m3] {
-        t.client.register_maintainer(&admin, maintainer, &org);
+    for (maintainer, group) in [(&m1, org.clone()), (&m2, t.org("gov2")), (&m3, t.org("gov3"))] {
+        t.client.register_maintainer(&admin, maintainer, &group);
     }
 
     let proposal_id = t.client.propose_cap_change(&m1, &org, &25u32);
@@ -1205,8 +1204,8 @@ fn unit_cap_change_proposal_snapshot_tracks_state_and_missing_ids_are_read_only(
     assert!(!proposed.executed);
 
     t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &t.org("gov2"), &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &t.org("gov3"), &proposal_id, &true);
     t.client.execute_cap_change(&m1, &proposal_id);
     let executed = t.client.get_cap_change_proposal(&proposal_id).unwrap();
     assert_eq!(executed.yes_votes, 3);
@@ -1345,14 +1344,14 @@ fn unit_execute_cap_change_rejects_replay_without_new_event() {
     t.client.vote_cap_change(&m3, &org3, &proposal_id, &true);
     t.client.execute_cap_change(&m1, &proposal_id);
     use soroban_sdk::testutils::Events as _;
-    let events_after_first_execution = t.env.events().all().len();
+    assert_eq!(t.env.events().all().len(), 1);
 
     let replay = panic::catch_unwind(panic::AssertUnwindSafe(|| {
         t.client.execute_cap_change(&m1, &proposal_id);
     }));
     assert!(replay.is_err());
     assert_eq!(t.client.get_global_cap(), 20u32);
-    assert_eq!(t.env.events().all().len(), events_after_first_execution);
+    assert_eq!(t.env.events().all().len(), 0);
 }
 
 #[test]
@@ -1397,26 +1396,36 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let m2 = Address::generate(&t.env);
     let m3 = Address::generate(&t.env);
     let executor = Address::generate(&t.env);
-    let org = t.org("gov-events");
+    let org = t.org("gov_events");
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
+    t.client.register_maintainer(&admin, &m2, &t.org("gov2"));
+    t.client.register_maintainer(&admin, &m3, &t.org("gov3"));
 
     // Equal requested caps must still have distinct IDs throughout the event stream.
+    let mut all = soroban_sdk::Vec::new(&t.env);
     let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
-    let p2 = t.client.propose_cap_change(&m2, &org, &20u32);
+    all.append(&t.env.events().all());
+    let p2 = t.client.propose_cap_change(&m2, &t.org("gov2"), &20u32);
+    all.append(&t.env.events().all());
     assert_ne!(p1, p2);
     t.client.vote_cap_change(&m1, &org, &p1, &true);
-    t.client.vote_cap_change(&m2, &org, &p1, &true);
-    t.client.vote_cap_change(&m3, &org, &p1, &true);
+    all.append(&t.env.events().all());
+    t.client.vote_cap_change(&m2, &t.org("gov2"), &p1, &true);
+    all.append(&t.env.events().all());
+    t.client.vote_cap_change(&m3, &t.org("gov3"), &p1, &true);
+    all.append(&t.env.events().all());
     t.client.execute_cap_change(&executor, &p1);
+    all.append(&t.env.events().all());
     t.client.vote_cap_change(&m1, &org, &p2, &true);
-    t.client.vote_cap_change(&m2, &org, &p2, &true);
-    t.client.vote_cap_change(&m3, &org, &p2, &true);
+    all.append(&t.env.events().all());
+    t.client.vote_cap_change(&m2, &t.org("gov2"), &p2, &true);
+    all.append(&t.env.events().all());
+    t.client.vote_cap_change(&m3, &t.org("gov3"), &p2, &true);
+    all.append(&t.env.events().all());
     t.client.execute_cap_change(&executor, &p2);
+    all.append(&t.env.events().all());
 
-    let all = t.env.events().all();
     let proposal_events: std::vec::Vec<_> = all
         .iter()
         .filter(|(_, topics, _)| {
@@ -1521,9 +1530,9 @@ fn unit_remaining_application_capacity_saturates_without_mutating_state() {
     let events_before = t.env.events().all().len();
     assert_eq!(t.client.get_remaining_capacity(&contributor), 13);
 
-    set_global_cap_override(&t.env, 2);
+    t.env.as_contract(&t.client.address, || set_global_cap_override(&t.env, 2));
     assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
-    set_global_cap_override(&t.env, 1);
+    t.env.as_contract(&t.client.address, || set_global_cap_override(&t.env, 1));
     assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
 
     assert_eq!(t.client.get_global_application_count(&contributor), count_before);
@@ -1548,12 +1557,11 @@ fn unit_org_assignment_limit_query_matches_enforcement_source() {
     let admin = Address::generate(&t.env);
     let org = t.org("limit");
     t.client.initialize(&admin);
-    let events_before = t.env.events().all().len();
 
     assert_eq!(t.client.get_org_assignment_limit(&org), 4);
-    set_global_cap_override(&t.env, 1);
+    t.env.as_contract(&t.client.address, || set_global_cap_override(&t.env, 1));
     assert_eq!(t.client.get_org_assignment_limit(&org), 4);
-    assert_eq!(t.env.events().all().len(), events_before);
+    assert_eq!(t.env.events().all().len(), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -2880,7 +2888,7 @@ fn unit_batch_preview_oversized_returns_batch_size_exceeded() {
     let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
     assert_eq!(
         result,
-        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        Err(Ok(soroban_sdk::Error::from_contract_error(ContractError::BatchSizeExceeded as u32))),
         "16 issue IDs must be rejected with BatchSizeExceeded (code 14)"
     );
 }
@@ -2906,7 +2914,7 @@ fn unit_batch_preview_large_oversized_rejected() {
     let result = t.client.try_batch_preview_applications(&contributor, &org, &ids);
     assert_eq!(
         result,
-        Err(Ok(ContractError::BatchSizeExceeded.into_val(&t.env))),
+        Err(Ok(soroban_sdk::Error::from_contract_error(ContractError::BatchSizeExceeded as u32))),
         "100 issue IDs must be rejected with BatchSizeExceeded"
     );
 }
@@ -2951,8 +2959,6 @@ fn unit_batch_preview_emits_no_events() {
     t.client.initialize(&admin);
     t.client.apply_for_issue(&contributor, &org, &10u32);
 
-    // Capture event count after setup (initialize + apply produce events).
-    let events_before = t.env.events().all().len();
 
     let ids = svec![&t.env, 10u32, 99u32];
     let _ = t.client.batch_preview_applications(&contributor, &org, &ids);
@@ -2960,7 +2966,7 @@ fn unit_batch_preview_emits_no_events() {
     let events_after = t.env.events().all().len();
     assert_eq!(
         events_after,
-        events_before,
+        0,
         "batch_preview_applications must emit no events"
     );
 }
@@ -3300,6 +3306,7 @@ mod set_admin_threshold_tests {
         let threshold = 2u32;
 
         client.set_admin_threshold(&threshold, &signers);
+        let events = env.events().all();
 
         // --- Storage checks via test-only getters ---
         let (stored_signers, stored_threshold) = client.get_threshold_config();
@@ -3314,7 +3321,6 @@ mod set_admin_threshold_tests {
 
         // --- Event checks ---
         // Events are ordered chronologically; the last event is `thr_set`.
-        let events = env.events().all();
         assert!(!events.is_empty(), "at least one event must be published");
         let (_, topics, _data): (
             _,
