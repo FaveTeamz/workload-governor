@@ -681,15 +681,48 @@ The WorkloadGovernor backend exposes a REST API for querying issues, contributor
 
 ### Authentication
 
-Most read endpoints are unauthenticated. Admin endpoints require the `x-admin-token` header:
+`src/app.ts` mounts routers at these prefixes. Router-local paths are appended
+to the mount prefix; the table shows the complete path clients call. OpenAPI
+coverage is incomplete in the current `openapi.yaml`, so the final column
+identifies route/documentation drift rather than implying an absent operation
+is part of the specification.
 
-```
-x-admin-token: <ADMIN_TOKEN>
-```
+| Router mount | Complete path examples | Authentication | OpenAPI status |
+|---|---|---|---|
+| `/health` | `GET /health` | Anonymous | [`getHealth`](../openapi.yaml#L16) documents `/health`. |
+| `/api/issues` | `GET /api/issues`, `GET /api/issues/:org_id/:issue_id` | Anonymous requests use IP rate limits; optional `Authorization: Bearer <API_KEY>` selects a key tier. | [`listIssues`](../openapi.yaml#L36) covers `/api/issues`; issue detail is not represented. |
+| `/api/contributors` | `GET /api/contributors/:address/activity`, `GET /api/contributors/:address/summary`, `GET /api/contributors/contributors/:address/stats` | Anonymous or optional bearer API key, subject to route-level rules. | [`listContributors`](../openapi.yaml#L66) covers the base route. Several subpaths are not represented. |
+| `/api/v1/contributors` | Same contributor router under `/api/v1/contributors/...` | Same as `/api/contributors`. | Versioned alias is not separately represented in the current schema. The router also retains doubled `contributors/contributors/...` paths for a few handlers. |
+| `/api/admin` | `POST /api/admin/maintainers`, `POST /api/admin/caps`, `GET /api/admin/consistency`, `POST /api/admin/consistency/remediate` | These handlers use `signatureAuthMiddleware`; this is not the dead-letter `ADMIN_TOKEN` check. | [`registerMaintainer`](../openapi.yaml#L84) and consistency paths (around [line 631](../openapi.yaml#L631)) are represented; caps is absent. |
+| `/api/api-keys` | `POST /api/api-keys`, `POST /api/api-keys/:id/rotate`, `DELETE /api/api-keys/:id` | Admin token check plus the global API-key middleware; see [API key rotation](api-key-guide.md#rotating-a-key-for-a-running-integration). | Key-management operations are not fully represented. |
+| `/api/transactions` | `POST /api/transactions/apply`, `POST /api/transactions/withdraw`, `POST /api/transactions/assign`, `POST /api/transactions/complete`, `POST /api/transactions/revoke`, `POST /api/transactions/submit` | Anonymous or optional bearer API key, plus wallet signature verification on transaction submission. | [`apply`](../openapi.yaml#L136), [`withdraw`](../openapi.yaml#L156), [`assign`](../openapi.yaml#L176), [`complete`](../openapi.yaml#L196), and [`revoke`](../openapi.yaml#L216) are represented; `submit` is absent. |
+| `/api/events` | `GET /api/events`, `GET /api/events/stream` | Anonymous or optional bearer API key. | [`GET /api/events`](../openapi.yaml#L236) is documented; the live stream route is absent. |
+| `/api/verify-xdr` | `POST /api/verify-xdr` | Anonymous or optional bearer API key; request size and rate limits apply. | The source mounts this path, but OpenAPI documents only the `/verify-xdr` alias. |
+| `/verify-xdr` | `POST /verify-xdr` | Same as `/api/verify-xdr`. | [`postVerifyXdr`](../openapi.yaml#L651) documents this alias. |
+| `/api/v1/leaderboard` | `GET /api/v1/leaderboard` | Anonymous or optional bearer API key. | [`GET /api/v1/leaderboard`](../openapi.yaml#L301) is documented. |
+| `/api/v1/audit` | `GET /api/v1/audit/logs` | Anonymous or optional bearer API key unless a route adds a stricter check. | [`GET /api/v1/audit/logs`](../openapi.yaml#L354) is documented. |
+| `/api/admin/webhooks` | `GET /api/admin/webhooks/dlq`, `POST /api/admin/webhooks/dlq/:id/replay` | `Authorization: Bearer <ADMIN_TOKEN>`; this router is mounted before generic API-key middleware. | Not fully represented in the current schema. |
+| `/webhooks` | `POST /webhooks/github`, `POST /webhooks/org`, `DELETE /webhooks/org/:id`, `GET /webhooks/org/:webhookId/deliveries` | GitHub delivery uses its signature; organization webhook-management routes apply their own authorization. | Compare the mounted webhook paths with `openapi.yaml`. |
+| `/` | Organization routes such as `GET /orgs` and `/orgs/:orgId/applications` | Anonymous reads; protected mutations apply their route-specific admin check. | [`GET /orgs`](../openapi.yaml#L425) and [`GET /orgs/{orgId}/applications`](../openapi.yaml#L501) are documented. |
 
-The token value must match the `ADMIN_TOKEN` environment variable on the server. Missing or incorrect tokens receive `401 Unauthorized`.
+The `/api/v1/contributors` and `/verify-xdr` paths are aliases in the current
+application. The source mounts `POST /api/verify-xdr` and `POST /verify-xdr`;
+the route comment still says `/api/v1/verify-xdr`, while OpenAPI documents only
+`/verify-xdr`. Update the schema, comment, or route only as a deliberate
+compatibility change. The `Authorization` bearer
+header is used for database API keys. A missing bearer key is allowed on
+routes that do not add stricter authentication and receives the anonymous
+rate limit; an invalid supplied bearer key returns `401`.
 
-For guidance on generating, storing, rotating, and revoking the admin token, see [docs/api-key-guide.md](api-key-guide.md).
+### Authentication
+
+Most read endpoints permit anonymous access. The generic API-key middleware
+accepts a database API key in the `Authorization: Bearer <API_KEY>` header for
+tiered rate limits. Admin routes perform additional route-specific checks.
+The dead-letter routes require `Authorization: Bearer <ADMIN_TOKEN>`.
+
+For API-key creation, rotation, and revocation details, see the
+[API key guide](api-key-guide.md).
 
 ---
 
