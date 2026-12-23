@@ -18,19 +18,21 @@ interface BarProps {
 function CapacityBar({ value, cap, label, tooltip }: BarProps) {
   const pct = Math.min((value / cap) * 100, 100);
   const color = barColor(value, cap);
+  const remaining = Math.max(0, cap - value);
+  const status = value >= cap ? `Limit reached${value > cap ? `; ${value - cap} over limit` : ""}` : `${remaining} available`;
 
   return (
     <div className="cap-bar" title={tooltip}>
       <div className="cap-bar__header">
         <span className="cap-bar__label">{label}</span>
-        <span className="cap-bar__count" style={{ color }} aria-label={`${value} of ${cap}`}>
-          {value}/{cap}
+        <span className="cap-bar__count" style={{ color }} aria-label={`${value} used of ${cap}; ${status}`}>
+          {value}/{cap} · {status}
         </span>
       </div>
       <div
         className="cap-bar__track"
         role="progressbar"
-        aria-valuenow={value}
+        aria-valuenow={Math.min(Math.max(value, 0), cap)}
         aria-valuemin={0}
         aria-valuemax={cap}
         aria-label={`${label}: ${value} of ${cap}`}
