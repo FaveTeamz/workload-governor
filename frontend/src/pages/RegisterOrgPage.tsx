@@ -46,6 +46,44 @@ function stepLabel(step: Step): string {
 // Sub-components
 // ---------------------------------------------------------------------------
 
+const fields = {
+  apiKey: { id: "api-key-input", label: "Admin API key", step: 1 },
+  org_id: { id: "org-id-input", label: "GitHub organisation", step: 1 },
+  maintainers: { id: "maintainer-input", label: "Stellar address", step: 2 },
+  cap: { id: "cap-input", label: "Assignment cap", step: 3 },
+} as const;
+
+type Field = keyof typeof fields;
+type FieldErrors = Partial<Record<Field, string>>;
+
+function ErrorSummary({ errors, onSelect }: {
+  errors: FieldErrors;
+  onSelect?: (field: Field) => void;
+}) {
+  const summary = useRef<HTMLDivElement>(null);
+  useEffect(() => { summary.current?.focus(); }, []);
+
+  return (
+    <div className="registration-errors" ref={summary} tabIndex={-1}
+      role={onSelect ? "alert" : "group"} aria-label="Correct the following fields">
+      <strong>Correct the following before continuing</strong>
+      <ul>
+        {(Object.keys(fields) as Field[]).map((field) => errors[field] && (
+          <li key={field}>
+            <a href={`#${fields[field].id}`} onClick={(event) => {
+              event.preventDefault();
+              if (onSelect) onSelect(field);
+              else document.getElementById(fields[field].id)?.focus();
+            }}>
+              {fields[field].label} — {errors[field]}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Step indicator strip */
 function StepBar({ current }: { current: Step }) {
   const steps: Step[] = [1, 2, 3, 4];
@@ -113,13 +151,14 @@ function DraftBanner({ onRestore, onDiscard }: DraftBannerProps) {
 // ---------------------------------------------------------------------------
 
 interface Step1Props {
+  fieldError?: string;
   orgId: string;
   onChange: (v: string) => void;
   status: GithubCheckStatus;
   onNext: () => void;
 }
 
-function Step1({ orgId, onChange, status, onNext }: Step1Props) {
+function Step1({ fieldError, orgId, onChange, status, onNext }: Step1Props) {
   const statusMsg: Record<GithubCheckStatus, string> = {
     idle: "",
     checking: "Checking GitHub…",
@@ -159,9 +198,11 @@ function Step1({ orgId, onChange, status, onNext }: Step1Props) {
           placeholder="e.g. stellar"
           autoComplete="off"
           aria-describedby="org-id-hint"
-          aria-invalid={status === "not_found" || status === "error" ? true : undefined}
+          aria-invalid={fieldError || status === "not_found" || status === "error" ? true : undefined}
         />
-        {status !== "idle" && (
+        {fieldError ? (
+          <p id="org-id-hint" className="field-hint field-hint--error">{fieldError}</p>
+        ) : status !== "idle" && (
           <p
             id="org-id-hint"
             className={statusClass[status]}
@@ -176,8 +217,8 @@ function Step1({ orgId, onChange, status, onNext }: Step1Props) {
       <div className="register-org__actions">
         <Button
           onClick={onNext}
-          disabled={status !== "found"}
-          aria-disabled={status !== "found"}
+          disabled={!!fieldError || status !== "found"}
+          aria-disabled={!!fieldError || status !== "found"}
         >
           Next: Set Maintainers →
         </Button>
@@ -191,6 +232,7 @@ function Step1({ orgId, onChange, status, onNext }: Step1Props) {
 // ---------------------------------------------------------------------------
 
 interface Step2Props {
+  fieldError?: string;
   maintainers: string[];
   onAdd: (addr: string) => void;
   onRemove: (addr: string) => void;
@@ -198,9 +240,10 @@ interface Step2Props {
   onBack: () => void;
 }
 
-function Step2({ maintainers, onAdd, onRemove, onNext, onBack }: Step2Props) {
+function Step2({ fieldError, maintainers, onAdd, onRemove, onNext, onBack }: Step2Props) {
   const [input, setInput] = useState("");
-  const [error, setError] = useState("");
+  const [localError, setError] = useState("");
+  const error = localError || fieldError;
 
   function handleAdd() {
     const addr = input.trim();
@@ -230,6 +273,7 @@ function Step2({ maintainers, onAdd, onRemove, onNext, onBack }: Step2Props) {
 
   return (
     <section aria-labelledby="step2-heading">
+      {localError && <ErrorSummary errors={{ maintainers: localError }} />}
       <h2 id="step2-heading" className="register-org__step-title">
         Step 2: Set Maintainers
       </h2>
@@ -297,8 +341,8 @@ function Step2({ maintainers, onAdd, onRemove, onNext, onBack }: Step2Props) {
         </Button>
         <Button
           onClick={onNext}
-          disabled={maintainers.length === 0}
-          aria-disabled={maintainers.length === 0}
+          disabled={!!fieldError || maintainers.length === 0}
+          aria-disabled={!!fieldError || maintainers.length === 0}
           type="button"
         >
           Next: Configure Cap →
@@ -313,6 +357,7 @@ function Step2({ maintainers, onAdd, onRemove, onNext, onBack }: Step2Props) {
 // ---------------------------------------------------------------------------
 
 interface Step3Props {
+  fieldError?: string;
   cap: number;
   onChange: (v: number) => void;
   onNext: () => void;
@@ -326,18 +371,17 @@ function capDescription(cap: number): string {
   return "Maximum — " + cap + " concurrent assignments. Reserve for high-trust contributors or orgs with exceptional throughput.";
 }
 
-function Step3({ cap, onChange, onNext, onBack }: Step3Props) {
-  const [error, setError] = useState("");
+function Step3({ fieldError, cap, onChange, onNext, onBack }: Step3Props) {
+  const [localError, setError] = useState("");
+  const error = localError || fieldError;
+
+  const [draft, setDraft] = useState(String(cap));
 
   function handleChange(raw: string) {
-    const n = parseInt(raw, 10);
-    if (isNaN(n)) {
-      setError("Cap must be a number");
-      return;
-    }
-    if (n < 1 || n > 20) {
-      setError("Cap must be between 1 and 20");
-      onChange(Math.max(1, Math.min(20, n)));
+    setDraft(raw);
+    const n = Number(raw);
+    if (!raw || !Number.isInteger(n) || n < 1 || n > 20) {
+      setError("Cap must be between 1 and 20 (whole numbers only)");
       return;
     }
     setError("");
@@ -366,9 +410,9 @@ function Step3({ cap, onChange, onNext, onBack }: Step3Props) {
             max={20}
             step={1}
             className={`form-input form-input--narrow${error ? " form-input--error" : ""}`}
-            value={cap}
+            value={draft}
             onChange={(e) => handleChange(e.target.value)}
-            aria-describedby="cap-impact cap-range-hint"
+            aria-describedby={error ? "cap-error" : "cap-impact cap-range-hint"}
             aria-invalid={error ? true : undefined}
           />
           <input
@@ -384,7 +428,7 @@ function Step3({ cap, onChange, onNext, onBack }: Step3Props) {
           />
         </div>
         {error && (
-          <p className="field-hint field-hint--error" role="alert">
+          <p id="cap-error" className="field-hint field-hint--error" role="alert">
             {error}
           </p>
         )}
@@ -424,10 +468,11 @@ interface Step4Props {
   onBack: () => void;
   onSubmit: () => Promise<void>;
   submitting: boolean;
+  hasErrors: boolean;
   submitError: string | null;
 }
 
-function Step4({ data, apiKey, onBack, onSubmit, submitting, submitError }: Step4Props) {
+function Step4({ hasErrors, data, apiKey, onBack, onSubmit, submitting, submitError }: Step4Props) {
   return (
     <section aria-labelledby="step4-heading">
       <h2 id="step4-heading" className="register-org__step-title">
@@ -486,7 +531,7 @@ function Step4({ data, apiKey, onBack, onSubmit, submitting, submitError }: Step
         </Button>
         <Button
           onClick={onSubmit}
-          disabled={submitting}
+          disabled={submitting || hasErrors}
           aria-busy={submitting}
           type="button"
         >
@@ -635,6 +680,26 @@ export function RegisterOrgPage({
     saveDraft(network, account, { orgId, maintainers, cap });
   }, [orgId, maintainers, cap, authenticated, network, account, draftDismissed]);
 
+  // ── Field error tracking (PR #1616) ─────────────────────────────────────
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [focusField, setFocusField] = useState<Field | null>(null);
+
+  useEffect(() => {
+    if (focusField) {
+      document.getElementById(fields[focusField].id)?.focus();
+      setFocusField(null);
+    }
+  }, [focusField]);
+
+  function clearError(field: Field) {
+    setSubmitError(null);
+    setErrors((previous) => {
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
+  }
+
   // ── Debounced GitHub check ───────────────────────────────────────────────
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -656,6 +721,7 @@ export function RegisterOrgPage({
   );
 
   function handleOrgIdChange(value: string) {
+    clearError("org_id");
     setOrgId(value);
     triggerGithubCheck(value);
   }
@@ -701,7 +767,7 @@ export function RegisterOrgPage({
       });
 
       if (res.status === 401 || res.status === 403) {
-        setSubmitError("Invalid or expired API key. Please update your key.");
+        setKeyError("Invalid or expired API key. Please update your key.");
         // Wipe stored key so the auth form reappears
         localStorage.removeItem("wg_admin_api_key");
         setApiKey("");
@@ -709,8 +775,19 @@ export function RegisterOrgPage({
       }
 
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setSubmitError(body.error ?? `Server error (${res.status})`);
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          errors?: FieldErrors;
+        };
+        const next: FieldErrors = {};
+        for (const field of ["org_id", "maintainers", "cap"] as const) {
+          const message = body?.errors?.[field];
+          if (typeof message === "string" && message.trim()) next[field] = message;
+        }
+        const message = typeof body?.error === "string" ? body.error : `Server error (${res.status})`;
+        if (res.status === 409 && !next.org_id) next.org_id = message;
+        if (Object.keys(next).length) setErrors(next);
+        else setSubmitError(message);
         return;
       }
 
@@ -732,6 +809,7 @@ export function RegisterOrgPage({
       <main className="register-org" id="main-content" tabIndex={-1}>
         <h1 className="register-org__title">Register Organisation</h1>
         <Card>
+          {keyError && <ErrorSummary errors={{ apiKey: keyError }} />}
           <AccessDenied />
           <form
             className="api-key-form"
@@ -795,8 +873,15 @@ export function RegisterOrgPage({
       </div>
 
       <Card>
+        {Object.keys(errors).length > 0 && (
+          <ErrorSummary errors={errors} onSelect={(field) => {
+            setStep(fields[field].step);
+            setFocusField(field);
+          }} />
+        )}
         {step === 1 && (
           <Step1
+            fieldError={errors.org_id}
             orgId={orgId}
             onChange={handleOrgIdChange}
             status={githubStatus}
@@ -806,9 +891,16 @@ export function RegisterOrgPage({
 
         {step === 2 && (
           <Step2
+            fieldError={errors.maintainers}
             maintainers={maintainers}
-            onAdd={(addr) => setMaintainers((prev) => [...prev, addr])}
-            onRemove={(addr) => setMaintainers((prev) => prev.filter((a) => a !== addr))}
+            onAdd={(addr) => {
+              clearError("maintainers");
+              setMaintainers((prev) => [...prev, addr]);
+            }}
+            onRemove={(addr) => {
+              clearError("maintainers");
+              setMaintainers((prev) => prev.filter((a) => a !== addr));
+            }}
             onNext={() => setStep(3)}
             onBack={() => setStep(1)}
           />
@@ -816,9 +908,15 @@ export function RegisterOrgPage({
 
         {step === 3 && (
           <Step3
+            fieldError={errors.cap}
             cap={cap}
-            onChange={setCap}
-            onNext={() => setStep(4)}
+            onChange={(value) => { clearError("cap"); setCap(value); }}
+            onNext={() => {
+              // Summary links can jump over earlier steps. Recheck their prerequisites.
+              if (githubStatus !== "found") setStep(1);
+              else if (!maintainers.length) setStep(2);
+              else setStep(4);
+            }}
             onBack={() => setStep(2)}
           />
         )}
@@ -829,6 +927,7 @@ export function RegisterOrgPage({
             apiKey={apiKey}
             onBack={() => setStep(3)}
             onSubmit={handleSubmit}
+            hasErrors={Object.keys(errors).length > 0}
             submitting={submitting}
             submitError={submitError}
           />
