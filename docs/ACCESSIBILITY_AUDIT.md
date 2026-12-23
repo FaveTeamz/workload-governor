@@ -493,3 +493,48 @@ The following GitHub issues were created to track each open finding:
 | #634 | Non-text contrast audit of UI components | 1.4.11 Non-text Contrast | P2 |
 | #635 | Test 200 % zoom reflow | 1.4.4 Resize Text | P2 |
 | #636 | Integrate axe-core into Playwright suite | — (tooling) | P2 |
+
+## Interface review evidence
+
+Copy the block into the PR for each changed component. Start with a runnable
+preview at the reviewed commit, a keyboard and the named screen reader.
+Record the starting state so another reviewer can repeat the interaction.
+Reset zoom before resizing and restore the original window before zooming.
+For any check you cannot perform, write “Not checked” and explain why.
+
+```markdown
+**Component, route and commit**
+**Environment** OS, browser and screen reader versions, input device
+**Starting state** Account role, data, viewport in CSS pixels and browser zoom
+
+| Check | Steps | Expected behaviour | Observed behaviour |
+| --- | --- | --- | --- |
+| Focus order | Tab forward, then Shift+Tab back | List intended stops | List actual stops |
+| Visible focus | Pause at each stop | Indicator stays visible | Describe contrast or clipping |
+| Keyboard action | Activate and dismiss using keys | State change and focus destination | Record both |
+| Narrow viewport | Set width to 320 CSS px at 100% and repeat | Controls reflow and remain reachable | Record wrapping and scrolling |
+| Browser zoom | Restore original window, zoom to 200% and repeat | Labels and actions remain usable | Record overlap or loss |
+| Screen reader | Navigate and activate with reader enabled | Name, role and state change | Quote announcements |
+
+**Unresolved issues** Impact, reproduction step, follow-up link or none
+```
+
+### Fictional example for a filter disclosure
+
+Illustrative results only. This example describes an imaginary preview.
+
+**Component, route and commit** Filters button on `/issues`, fictional build `abc1234`  
+**Environment** Windows 11, Firefox 128, NVDA 2024.2, keyboard  
+**Starting state** Contributor viewing all issues, filters collapsed, 1280 × 800 CSS px at 100%
+
+| Check | Steps | Expected behaviour | Observed behaviour |
+| --- | --- | --- | --- |
+| Focus order | Tab from Search twice, then reverse | Search → Filters → Sort and back | Same sequence both ways |
+| Visible focus | Pause on all three controls | Full outline on each | Blue ring visible on all three |
+| Keyboard action | Press Enter on Filters, then Space | Open, then close, focus stays on Filters | Panel toggled and focus stayed |
+| Narrow viewport | Open at 320 CSS px and 100% | Options wrap within panel | Two rows, no horizontal scroll |
+| Browser zoom | Restore 1280 × 800, zoom to 200%, open | All options readable | Last option overlapped Reset |
+| Screen reader | With NVDA, Tab to Filters and press Enter | Button announces state | “Filters, button, collapsed”, then “expanded” |
+
+**Unresolved issue** At 200% zoom the last option is hard to read. Allow
+the panel to grow and repeat the zoom step before closing the issue.
