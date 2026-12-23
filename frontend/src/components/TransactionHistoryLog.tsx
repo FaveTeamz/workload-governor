@@ -22,6 +22,8 @@ import { useState, useEffect, useCallback } from "react";
 
 export interface Transaction {
   id: string;
+  /** On-chain transaction hash. Older API responses may provide it as `id`. */
+  hash?: string;
   type: "apply" | "withdraw" | "assign" | "complete" | "revoke";
   org_id: string;
   issue_id: number;
@@ -46,6 +48,8 @@ export interface TransactionHistoryLogProps {
   contributorAddress: string;
   /** Number of transactions per page. @default 20 */
   pageSize?: number;
+  /** Stellar network used to keep annotations isolated between networks. */
+  network?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -80,6 +84,12 @@ function writePageToUrl(page: number) {
   window.history.replaceState(null, "", `?${params.toString()}`);
 }
 
+const NOTE_MAX_LENGTH = 240;
+
+function noteStorageKey(network: string, hash: string): string {
+  return `workload-governor:transaction-note:${JSON.stringify([network.toLowerCase(), hash])}`;
+}
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -87,6 +97,7 @@ function writePageToUrl(page: number) {
 export function TransactionHistoryLog({
   contributorAddress,
   pageSize = 20,
+  network = (import.meta.env.VITE_STELLAR_NETWORK as string | undefined) ?? "testnet",
 }: TransactionHistoryLogProps) {
   const [page, setPage] = useState<number>(readPageFromUrl);
   const [data, setData] = useState<TransactionsResponse | null>(null);
@@ -190,6 +201,36 @@ export function TransactionHistoryLog({
               >
                 {new Date(tx.timestamp).toLocaleString()}
               </time>
+              <label className="tx-log__note-label" htmlFor={`tx-note-${encodeURIComponent(tx.hash ?? tx.id)}`}>
+                Private note (saved in this browser)
+              </label>
+              <textarea
+                id={`tx-note-${encodeURIComponent(tx.hash ?? tx.id)}`}
+                className="tx-log__note"
+                aria-label={`Private note for transaction ${tx.hash ?? tx.id}`}
+                placeholder="Add a note about this transaction"
+                maxLength={NOTE_MAX_LENGTH}
+                rows={2}
+                defaultValue={typeof window !== "undefined" ? window.localStorage.getItem(noteStorageKey(network, tx.hash ?? tx.id)) ?? "" : ""}
+                onChange={(event) => {
+                  const key = noteStorageKey(network, tx.hash ?? tx.id);
+                  const value = event.currentTarget.value.trim();
+                  if (value) window.localStorage.setItem(key, event.currentTarget.value);
+                  else window.localStorage.removeItem(key);
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm tx-log__note-remove"
+                aria-label={`Remove note for transaction ${tx.hash ?? tx.id}`}
+                onClick={() => {
+                  window.localStorage.removeItem(noteStorageKey(network, tx.hash ?? tx.id));
+                  const field = document.getElementById(`tx-note-${encodeURIComponent(tx.hash ?? tx.id)}`) as HTMLTextAreaElement | null;
+                  if (field) field.value = "";
+                }}
+              >
+                Remove note
+              </button>
             </li>
           ))}
         </ul>
