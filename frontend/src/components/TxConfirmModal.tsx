@@ -10,6 +10,16 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface Props {
   modal: UseTxModal;
+  /**
+   * Wallet public key currently active. When supplied and different from
+   * TxDetails.account the modal blocks signing and shows the invalidation
+   * banner. Falls back to the WalletContext snapshot when omitted.
+   */
+  currentAccount?: string | null;
+  /** Currently selected network; a mismatch with TxDetails.network blocks signing. */
+  currentNetwork?: string | null;
+  /** Called when the user clicks "Rebuild transaction". */
+  onRebuild?: () => void;
 }
 
 /** Plain-language icon for the action type */
@@ -24,7 +34,12 @@ function actionIcon(action: string, destructive?: boolean): string {
   return '🔏';
 }
 
-export default function TxConfirmModal({ modal }: Props) {
+export default function TxConfirmModal({
+  modal,
+  currentAccount,
+  currentNetwork,
+  onRebuild,
+}: Props) {
   const { state, _resolve, _reject, close } = modal;
   const { publicKey, networkMismatch } = useWalletContext();
   const dialogRef     = useRef<HTMLDivElement>(null);
@@ -65,6 +80,24 @@ export default function TxConfirmModal({ modal }: Props) {
       : isConfirmed
         ? 'Ledger confirmed'
         : details?.action ?? 'Confirm Transaction';
+  // ── Prop-driven context invalidation (PR #1608) ──────────────
+  // When the caller passes the live wallet context explicitly, compare it
+  // with the account/network recorded on the prepared transaction.
+  const propsAccountChanged =
+    details?.account !== undefined &&
+    currentAccount !== undefined &&
+    currentAccount !== null &&
+    details.account !== currentAccount;
+  const propsNetworkChanged =
+    details?.network !== undefined &&
+    currentNetwork !== undefined &&
+    currentNetwork !== null &&
+    details.network.toLowerCase() !== currentNetwork.toLowerCase();
+  const propsInvalidated = (propsAccountChanged || propsNetworkChanged) && !isLoading;
+  const propsInvalidationReason = propsAccountChanged
+    ? `Your signing account changed to ${currentAccount}. Rebuild the transaction for the new account.`
+    : 'Your network changed. Rebuild the transaction for the new network.';
+
   const stageCopy = isWalletApproval
     ? 'Review the request in Freighter and approve it there. This dialog will not ask for another signature.'
     : isSubmitting
@@ -302,10 +335,10 @@ export default function TxConfirmModal({ modal }: Props) {
         )}
 
         {/* ── Invalidation banner ──────────────────────────────────── */}
-        {invalidated && (
+        {(invalidated || propsInvalidated) && (
           <div
             role="alert"
-            data-testid="txmodal-invalidation-banner"
+            data-testid="txmodal-invalidated"
             style={{
               background: '#fff7ed',
               border: '1px solid #fed7aa',
@@ -319,12 +352,12 @@ export default function TxConfirmModal({ modal }: Props) {
             <strong style={{ display: 'block', marginBottom: '0.25rem' }}>
               Transaction Invalidated
             </strong>
-            {invalidationReason}
+            {propsInvalidated ? propsInvalidationReason : invalidationReason}
             <div style={{ marginTop: '0.5rem' }}>
               <button
                 type="button"
                 data-testid="txmodal-rebuild"
-                onClick={close}
+                onClick={() => (onRebuild ? onRebuild() : close())}
                 style={{
                   padding: '0.375rem 0.875rem',
                   borderRadius: '0.375rem',
@@ -432,7 +465,7 @@ export default function TxConfirmModal({ modal }: Props) {
                 type="button"
                 data-testid="txmodal-confirm"
                 onClick={_resolve}
-                disabled={isLoading || invalidated}
+                disabled={isLoading || invalidated || propsInvalidated}
                 aria-busy={isLoading}
                 style={{
                   display: 'flex',
@@ -443,7 +476,7 @@ export default function TxConfirmModal({ modal }: Props) {
                   border: 'none',
                   background: destructive ? '#dc2626' : '#1d4ed8',
                   color: '#fff',
-                  cursor: isLoading || invalidated ? 'not-allowed' : 'pointer',
+                  cursor: isLoading || invalidated || propsInvalidated ? 'not-allowed' : 'pointer',
                   fontWeight: 600,
                 }}
               >

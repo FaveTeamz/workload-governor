@@ -8,6 +8,8 @@ export interface TxDetails {
   target: string;
   fee: string;
   network: string;
+  /** The wallet account (public key) that was active when the tx was prepared. */
+  account?: string;
   destructive?: boolean;
   xdr?: string;
   estimatedTime?: string;
