@@ -41,6 +41,10 @@ pub enum ContractError {
     QuorumNotMet                  = 18,
     /// Less than 50 % of votes are approvals; proposal is rejected.
     InsufficientApproval          = 19,
+    /// A second maintainer from the same organisation tried to vote on a proposal.
+    OrganizationAlreadyVoted      = 25,
+    /// The proposal has already been executed.
+    ProposalAlreadyExecuted       = 26,
 
     // #828 SC-003 — Admin nonce / replay protection
     /// The provided expected_nonce does not match the current on-chain admin nonce.
