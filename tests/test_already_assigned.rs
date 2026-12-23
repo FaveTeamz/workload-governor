@@ -29,12 +29,12 @@ fn test_already_assigned_error_prevents_double_assignment() {
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
 
     // Maintainer assigns issue to Contributor A (should succeed)
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // Try to assign the same issue to Contributor B (should fail)
     // This should panic with error code 11 (AlreadyAssigned)
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
     });
 
     // Verify the second assignment failed
@@ -47,7 +47,7 @@ fn test_already_assigned_error_prevents_double_assignment() {
     // Try to assign to another contributor (also should fail)
     let contributor_c = Address::generate(&env);
     let result2 = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_c, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_c, &org_id, &issue_id);
     });
     assert!(result2.is_err(), "Expected error 11 for any second assignment");
 
@@ -57,7 +57,7 @@ fn test_already_assigned_error_prevents_double_assignment() {
     // After revocation, should be able to assign again
     // Assign to Contributor B (should succeed now)
     client.apply_for_issue(&contributor_b, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
 
     // Verify the assignment was successful
     // If we got here, the assignment worked
@@ -83,13 +83,13 @@ fn test_already_assigned_error_code_is_error_11() {
 
     // Assign to Contributor A
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // Try to assign to Contributor B - should get error 11
     // Since we can't easily catch specific error codes in this test framework,
     // we verify the panic contains the error code
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
     });
 
     // The panic should contain error code 11
@@ -117,11 +117,11 @@ fn test_first_assignment_remains_active_after_failed_second_attempt() {
 
     // Assign to Contributor A (should succeed)
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // Try to assign to Contributor B (should fail)
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
     });
     assert!(result.is_err(), "Second assignment should have failed");
 
@@ -129,7 +129,7 @@ fn test_first_assignment_remains_active_after_failed_second_attempt() {
     // Let's verify by checking that we can't assign the same issue again
     // (If it was inactive, we could assign it)
     let result3 = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
     });
     assert!(result3.is_err(), "First assignment should still be active");
 }
@@ -154,20 +154,20 @@ fn test_revoke_then_reassign_works() {
 
     // Assign to Contributor A
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // Revoke the assignment
     client.revoke_assignment(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // Now assign to Contributor B (should succeed)
     client.apply_for_issue(&contributor_b, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
 
     // If we got here, it worked!
     // Let's verify by checking we can't assign again (should be blocked)
     let contributor_c = Address::generate(&env);
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_c, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_c, &org_id, &issue_id);
     });
     assert!(result.is_err(), "After assigning to B, should not be able to assign again");
 }
@@ -197,14 +197,14 @@ fn unit_already_assigned_returns_error_11() {
     // Setup: register maintainer and have contributor_a apply + get assigned
     client.register_maintainer(&admin, &maintainer, &org_id);
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // contributor_b must apply before the maintainer can attempt assignment
     client.apply_for_issue(&contributor_b, &org_id, &issue_id);
 
     // Attempting to assign the same issue to contributor_b must fail (AlreadyAssigned = 11)
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
     });
     assert!(result.is_err(), "Expected AlreadyAssigned (error 11) but assignment succeeded");
 
@@ -236,7 +236,7 @@ fn unit_already_assigned_after_revoke_reassign_to_different_contributor() {
 
     // Assign to contributor_a then revoke
     client.apply_for_issue(&contributor_a, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_a, &org_id, &issue_id);
     client.revoke_assignment(&maintainer, &contributor_a, &org_id, &issue_id);
 
     // contributor_a must no longer be assigned
@@ -247,7 +247,7 @@ fn unit_already_assigned_after_revoke_reassign_to_different_contributor() {
 
     // contributor_b applies and gets assigned — must succeed
     client.apply_for_issue(&contributor_b, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor_b, &org_id, &issue_id);
 
     assert!(
         client.is_assigned(&contributor_b, &org_id, &issue_id),
@@ -275,12 +275,12 @@ fn unit_already_assigned_after_revoke_reassign_to_same_contributor() {
 
     // First assignment cycle
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
     client.revoke_assignment(&maintainer, &contributor, &org_id, &issue_id);
 
     // Second assignment cycle for the same contributor
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
 
     assert!(
         client.is_assigned(&contributor, &org_id, &issue_id),
@@ -309,14 +309,14 @@ fn unit_already_assigned_two_sequential_same_issue_second_fails() {
 
     // First call: apply + assign succeeds
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
 
     // contributor applies again (application entry was consumed by first assign)
     client.apply_for_issue(&contributor, &org_id, &issue_id);
 
     // Second assign_issue for same contributor+issue must fail with AlreadyAssigned
     let result = std::panic::catch_unwind(|| {
-        client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
     });
     assert!(
         result.is_err(),
@@ -344,7 +344,7 @@ fn unit_already_assigned_storage_cleared_after_revoke() {
 
     // Assign then revoke
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
 
     // Counter must be 1 while assigned
     assert_eq!(
@@ -370,7 +370,7 @@ fn unit_already_assigned_storage_cleared_after_revoke() {
 
     // Re-assign to verify storage is fully clear and accepts a new assignment
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
     assert_eq!(
         client.get_org_assignment_count(&contributor, &org_id),
         1,
@@ -403,7 +403,7 @@ fn unit_already_assigned_is_assigned_true_after_assignment() {
     );
 
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
 
     // After assignment: application entry is consumed, assignment entry is written
     assert!(
@@ -442,7 +442,7 @@ fn unit_revoke_decrements_org_assignment_count() {
 
     // Step 1: apply → assign
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
     assert_eq!(
         client.get_org_assignment_count(&contributor, &org_id),
         1,
@@ -466,7 +466,7 @@ fn unit_revoke_decrements_org_assignment_count() {
     // Step 4: re-assign the same issue to the same contributor — must succeed,
     // proving the counter did not stay at 1 causing a premature cap block.
     client.apply_for_issue(&contributor, &org_id, &issue_id);
-    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+    client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
     assert_eq!(
         client.get_org_assignment_count(&contributor, &org_id),
         1,
@@ -500,7 +500,7 @@ fn unit_revoke_saturating_decrement_no_panic() {
     for issue_id in [10u32, 20u32] {
         let contributor = Address::generate(&env);
         client.apply_for_issue(&contributor, &org_id, &issue_id);
-        client.assign_issue(&maintainer, &contributor, &org_id, &issue_id, &None::<u32>);
+        client.assign_issue(&maintainer, &contributor, &org_id, &issue_id);
         // revoke must not panic regardless of how many times it is called
         client.revoke_assignment(&maintainer, &contributor, &org_id, &issue_id);
         assert_eq!(

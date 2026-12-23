@@ -23,9 +23,33 @@ mod test;
 #[macro_use]
 extern crate std;
 
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, BytesN, Env, Symbol, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, panic_with_error, Address, BytesN, Env, Symbol, Vec};
 
 use crate::errors::ContractError;
+
+// ---------------------------------------------------------------------------
+// Returned config value types for the read-only signing/auth queries
+// ---------------------------------------------------------------------------
+
+/// Threshold plus ordered signer list required to authorise privileged
+/// transactions on this contract (see `get_signing_requirements`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SigningRequirements {
+    pub threshold: u32,
+    pub signers: Vec<Address>,
+}
+
+/// Threshold plus ordered signer list describing the current authorisation
+/// configuration (see `get_auth_config`). Semantically identical to
+/// [`SigningRequirements`]; kept as a separate type because it is the stable
+/// return shape documented for the `get_auth_config` invocation.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthConfig {
+    pub threshold: u32,
+    pub signers: Vec<Address>,
+}
 
 // ---------------------------------------------------------------------------
 // Internal helper: validate issue_id  (#601)
@@ -720,7 +744,7 @@ impl WorkloadGovernor {
     /// This is `max(cap - current_count, 0)`, based on the authoritative count.
     /// A positive result does not guarantee that a particular issue is eligible:
     /// duplicate applications and other operation checks still apply.
-    pub fn get_remaining_application_capacity(env: Env, contributor: Address) -> u32 {
+    pub fn get_remaining_capacity(env: Env, contributor: Address) -> u32 {
         storage::get_effective_global_cap(&env)
             .saturating_sub(storage::get_global_app_count(&env, &contributor))
     }

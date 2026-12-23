@@ -18,7 +18,7 @@ extern crate std;
 
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events},
+    testutils::{Address as _, Events}, IntoVal,
     Address, Env, Symbol, TryIntoVal, Val, Vec,
 };
 
@@ -102,7 +102,7 @@ fn test_initialize_event_3_topic_schema() {
     let (_, topics, _): (_, Vec<Val>, Val) = all
         .iter()
         .find(|(_, topics, _): &(_, Vec<Val>, Val)| {
-            if let Ok(t0) = topics.get(0).unwrap().try_into_val::<_, soroban_sdk::Symbol>(env) {
+            if let Ok(t0) = topics.get(0).unwrap().try_into_val(env) {
                 t0 == init_sym
             } else {
                 false

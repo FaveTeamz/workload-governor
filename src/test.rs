@@ -1193,12 +1193,12 @@ fn unit_remaining_application_capacity_saturates_without_mutating_state() {
 
     let count_before = t.client.get_global_application_count(&contributor);
     let events_before = t.env.events().all().len();
-    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 13);
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 13);
 
     set_global_cap_override(&t.env, 2);
-    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 0);
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
     set_global_cap_override(&t.env, 1);
-    assert_eq!(t.client.get_remaining_application_capacity(&contributor), 0);
+    assert_eq!(t.client.get_remaining_capacity(&contributor), 0);
 
     assert_eq!(t.client.get_global_application_count(&contributor), count_before);
     assert!(t.client.has_applied(&contributor, &org, &1u32));
