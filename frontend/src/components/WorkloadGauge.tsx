@@ -34,15 +34,21 @@ export function normaliseCount(value: number | null | undefined): number {
 export function WorkloadGauge({ current, max, label }: WorkloadGaugeProps) {
   const safeMax = normaliseCount(max) || 1; // guard against 0/null/undefined max
   const safeCurrent = normaliseCount(current);
+  const isAvailable = current != null && Number.isFinite(current);
 
   // Clamp fill percentage to [0, 100]
   const percentage = Math.min(Math.round((safeCurrent / safeMax) * 100), 100);
 
-  const isFull = safeCurrent >= safeMax;
+  const isOverLimit = safeCurrent > safeMax;
+  const isFull = safeCurrent === safeMax;
   const isEmpty = safeCurrent === 0;
 
-  let state: 'empty' | 'partial' | 'full';
-  if (isFull) {
+  let state: 'unavailable' | 'empty' | 'partial' | 'full' | 'over-limit';
+  if (!isAvailable) {
+    state = 'unavailable';
+  } else if (isOverLimit) {
+    state = 'over-limit';
+  } else if (isFull) {
     state = 'full';
   } else if (isEmpty) {
     state = 'empty';
@@ -50,7 +56,15 @@ export function WorkloadGauge({ current, max, label }: WorkloadGaugeProps) {
     state = 'partial';
   }
 
-  const displayCurrent = safeCurrent > safeMax ? safeMax : safeCurrent;
+  const statusText = !isAvailable
+    ? 'Workload data unavailable.'
+    : isOverLimit
+      ? `${safeCurrent - safeMax} over limit.`
+      : isFull
+        ? 'Capacity reached.'
+        : isEmpty
+          ? `${safeMax} available.`
+          : `${safeMax - safeCurrent} available.`;
 
   return (
     <div
@@ -63,24 +77,33 @@ export function WorkloadGauge({ current, max, label }: WorkloadGaugeProps) {
           {label}
         </span>
       )}
-      <span className="workload-gauge__count" data-testid="workload-gauge-count">
-        {displayCurrent}/{safeMax}
-      </span>
+      {isAvailable ? (
+        <span className="workload-gauge__count" data-testid="workload-gauge-count">
+          {safeCurrent}/{safeMax}
+        </span>
+      ) : (
+        <span className="workload-gauge__count" data-testid="workload-gauge-count">—</span>
+      )}
       <div
         className="workload-gauge__track"
-        role="progressbar"
-        aria-live="polite"
-        aria-valuenow={displayCurrent}
-        aria-valuemin={0}
-        aria-valuemax={safeMax}
-        aria-label={label ? `${label}: ${displayCurrent} of ${safeMax}` : `${displayCurrent} of ${safeMax}`}
+        role={isAvailable ? 'progressbar' : undefined}
+        aria-hidden={!isAvailable}
+        aria-valuemin={isAvailable ? 0 : undefined}
+        aria-valuemax={isAvailable ? safeMax : undefined}
+        aria-valuenow={isAvailable ? Math.min(safeCurrent, safeMax) : undefined}
+        aria-label={isAvailable ? `${label ?? 'Workload'}: ${safeCurrent} of ${safeMax}` : undefined}
       >
-        <div
-          className="workload-gauge__fill"
-          data-testid="workload-gauge-fill"
-          style={{ width: `${percentage}%` }}
-        />
+        {isAvailable && (
+          <div
+            className="workload-gauge__fill"
+            data-testid="workload-gauge-fill"
+            style={{ width: `${percentage}%` }}
+          />
+        )}
       </div>
+      <span className="workload-gauge__status" role="status" aria-live="polite">
+        {statusText}
+      </span>
     </div>
   );
 }
