@@ -15,6 +15,7 @@ export interface MonthlyActivity {
 interface ActivitySummary {
   streakDays: number;
   weeklyCompleted: number;
+  lastCompletedDate?: string | null;
 }
 
 export interface ActivityStatsResult {
@@ -68,11 +69,11 @@ export function useActivityStats(
         }
         return res.json() as Promise<{ activity: MonthlyActivity[] } & Partial<ActivitySummary>>;
       })
-      .then(({ activity: data, streakDays, weeklyCompleted }) => {
+      .then(({ activity: data, streakDays, weeklyCompleted, lastCompletedDate }) => {
         if (cancelled) return;
         setActivity(data);
         setSummary(typeof streakDays === 'number' && typeof weeklyCompleted === 'number'
-          ? { streakDays, weeklyCompleted }
+          ? { streakDays, weeklyCompleted, lastCompletedDate }
           : null);
       })
       .catch((err: unknown) => {
