@@ -39,7 +39,7 @@ jobs:
       # Cache node_modules keyed on the hash of package-lock.json so that
       # identical dependency trees reuse the cached layer without re-running npm ci.
       - name: Cache node_modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: frontend-node-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
@@ -85,7 +85,7 @@ jobs:
           node-version: '22'
 
       - name: Cache node_modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: frontend-node-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
