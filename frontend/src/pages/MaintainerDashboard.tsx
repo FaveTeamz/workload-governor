@@ -373,19 +373,8 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
     );
   }
 
-  if (authStatus === "no-wallet") {
-    return (
-      <main className="error-page" aria-labelledby="nw-heading">
-        <span className="error-page__code" aria-hidden="true">🔒</span>
-        <h1 id="nw-heading">Wallet not connected</h1>
-        <p>Connect your Freighter wallet to access the maintainer dashboard.</p>
-        <a href="#/" className="btn btn-secondary">← Back to home</a>
-      </main>
-    );
-  }
-
-  if (authStatus === "forbidden") {
-    return <ForbiddenPage />;
+  if (authStatus === "no-wallet" || authStatus === "forbidden") {
+    return <ForbiddenPage publicKey={authStatus === "forbidden" ? publicKey : null} />;
   }
 
   // ── Paginate ────────────────────────────────────────────────────────────────
