@@ -1,3 +1,4 @@
+import './LanguageSelector.css'
 import { useState, useEffect } from 'react'
 import { i18n, SUPPORTED_LOCALES } from '../i18n'
 import type { SupportedLocale } from '../i18n'
@@ -27,23 +28,19 @@ export function LanguageSelector() {
   }
 
   return (
-    <div className="language-selector">
-      <label htmlFor="locale-select" className="language-selector__label">
-        {i18n.t.common.language}
-      </label>
-      <select
-        id="locale-select"
-        className="language-selector__select"
-        value={locale}
-        onChange={handleChange}
-        aria-label="Select language"
-      >
-        {SUPPORTED_LOCALES.map((l) => (
-          <option key={l} value={l}>
-            {LOCALE_LABELS[l]}
-          </option>
-        ))}
-      </select>
+    <div className="language-selector" lang={locale}>
+      <label htmlFor="locale-select">{i18n.t.common.language}</label>
+      <div className="language-selector__control">
+        <span role="status" lang={locale} dir="auto">{LOCALE_LABELS[locale]}</span>
+        <span aria-hidden="true">▾</span>
+        <select id="locale-select" value={locale} onChange={handleChange}>
+          {SUPPORTED_LOCALES.map(code => (
+            <option key={code} value={code} lang={code} dir="auto">
+              {LOCALE_LABELS[code]}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   )
 }
