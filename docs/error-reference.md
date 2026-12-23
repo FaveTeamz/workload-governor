@@ -34,6 +34,10 @@ This page maps the active `ContractError` discriminants in [`src/errors.rs`](../
 | 5 | `UnauthorizedContributor` | Contributor-authorized operation | The contributor address did not authorize the operation. | Confirm the wallet/account and sign the requested invocation. |
 | 14 | `InvalidThreshold` | Configure admin multisig | The required signer threshold is outside the configured signer count. | Choose a threshold from 1 through the number of registered signers. |
 | 20 | `StaleAdminNonce` | Admin action using an expected nonce | The authorization was prepared against an older admin nonce. | Refresh the on-chain nonce and collect fresh signatures. |
+| 20 | `StaleAdminNonce` | Provided admin nonce does not match the current nonce |
+| 21 | `InvalidOrgId` | Organization ID is outside the permitted length or format |
+| 22 | `InvalidApplicationTtl` | Application TTL configuration is invalid |
+| 23 | `RedundantCapProposal` | `propose_cap_change` requests the already-effective global application cap |
 
 ## Workload and input errors
 
@@ -47,7 +51,11 @@ This page maps the active `ContractError` discriminants in [`src/errors.rs`](../
 | 21 | `InvalidOrgId` | Operation with an org ID | The org ID must contain 2–32 characters. | Correct the org ID using its registered on-chain value. |
 | 22 | `InvalidApplicationTtl` | Admin TTL configuration | The threshold and target do not form a supported TTL configuration. | Use nonzero values with threshold ≤ target ≤ 535,000 ledgers. |
 
-## Lifecycle and governance errors
+### `RedundantCapProposal` (23)
+
+Raised by `propose_cap_change` when the requested cap equals the effective cap, including either the default or a governance-configured override. The request is rejected before the proposal counter, storage, or events are changed. A different cap remains eligible.
+
+### `ApplicationNotFound` (9)
 
 | Code | Variant | Typical context | User-facing explanation | Next action |
 |---:|---|---|---|---|

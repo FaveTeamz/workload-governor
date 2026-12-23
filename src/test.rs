@@ -942,6 +942,28 @@ fn unit_proposal_expiry_uses_checked_ledger_arithmetic() {
     assert_eq!(
         crate::calculate_proposal_expiry(u32::MAX - duration + 1),
         Err(ContractError::ProposalDeadlineOverflow)
+fn unit_redundant_default_cap_proposal_does_not_allocate_or_emit() {
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let maintainer = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &maintainer, &org);
+
+    let event_count = t.env.events().all().len();
+    assert_eq!(
+        t.client
+            .try_propose_cap_change(&maintainer, &org, &crate::storage::GLOBAL_APP_LIMIT),
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            ContractError::RedundantCapProposal as u32
+        )))
+    );
+    assert_eq!(t.env.events().all().len(), event_count);
+    assert_eq!(
+        t.client.try_propose_cap_change(&maintainer, &org, &20u32),
+        Ok(1u32)
     );
 }
 
@@ -956,6 +978,49 @@ fn unit_governance_quorum_and_majority_arithmetic_is_widened_and_strict() {
     assert_eq!(
         crate::governance_vote_status(u32::MAX, u32::MAX - 1),
         (true, true)
+fn unit_redundant_configured_cap_proposal_preserves_sequence_and_assignment_limit() {
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let org = t.org("gov");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org);
+    t.client.register_maintainer(&admin, &m2, &org);
+    t.client.register_maintainer(&admin, &m3, &org);
+    assert_eq!(
+        t.client.get_org_assignment_limit(&org),
+        crate::storage::ORG_ASSIGNMENT_LIMIT
+    );
+
+    let proposal_id = t.client.propose_cap_change(&m1, &org, &20u32);
+    t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    t.client.execute_cap_change(&m1, &proposal_id);
+    assert_eq!(
+        t.client.get_org_assignment_limit(&org),
+        crate::storage::ORG_ASSIGNMENT_LIMIT
+    );
+
+    let event_count = t.env.events().all().len();
+    assert_eq!(
+        t.client.try_propose_cap_change(&m1, &org, &20u32),
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            ContractError::RedundantCapProposal as u32
+        )))
+    );
+    assert_eq!(t.env.events().all().len(), event_count);
+    assert_eq!(
+        t.client.try_propose_cap_change(&m1, &org, &30u32),
+        Ok(2u32)
+    );
+    assert_eq!(
+        t.client.get_org_assignment_limit(&org),
+        crate::storage::ORG_ASSIGNMENT_LIMIT
     );
 }
 

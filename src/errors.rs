@@ -62,4 +62,8 @@ pub enum ContractError {
 
     /// A second maintainer from the same organisation tried to vote on a proposal.
     OrganizationAlreadyVoted      = 25,
+
+    // #1590 — Contract caps
+    /// The requested global cap already matches the effective configured cap.
+    RedundantCapProposal          = 26,
 }

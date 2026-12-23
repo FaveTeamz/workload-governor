@@ -573,6 +573,10 @@ impl WorkloadGovernor {
         };
         // Calculate the deadline before allocating an ID so overflow leaves the
         // proposal counter, storage, and event stream untouched.
+
+        if new_global_cap == storage::get_effective_global_cap(&env) {
+            panic_with_error!(env, ContractError::RedundantCapProposal);
+        }
         let proposal_id = storage::next_proposal_id(&env);
 
         let proposal = storage::GovernanceProposal {
@@ -757,7 +761,7 @@ impl WorkloadGovernor {
     }
 
     /// Returns the effective active-assignment ceiling for an organization.
-    /// The current contract uses the same fixed per-org limit for every org.
+    /// The current contract uses the same fixed per-org limit for every organization.
     pub fn get_org_assignment_limit(env: Env, org_id: Symbol) -> u32 {
         require_valid_org_id(&env, &org_id);
         storage::get_org_assignment_limit()

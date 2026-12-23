@@ -113,6 +113,27 @@ function filterRows(rows: Row[], where: string | undefined, params: unknown[]): 
 export function runQuery(sql: string, params: unknown[] = []): { rows: Row[] } {
   const s = sql.trim().replace(/\s+/g, ' ');
 
+  // ---- Webhook dead-letter keyset pagination ----
+  if (
+    /^SELECT .+ FROM webhook_dead_letters(?: WHERE \(created_at, id\) < \(\$2::timestamptz, \$3::integer\))? ORDER BY created_at DESC, id DESC LIMIT \$1$/i.test(s)
+  ) {
+    let rows = tbl('webhook_dead_letters').slice();
+    if (params.length >= 3) {
+      const cursorTime = new Date(params[1] as string).getTime();
+      const cursorId = Number(params[2]);
+      rows = rows.filter((row) => {
+        const rowTime = new Date(row.created_at as string).getTime();
+        return rowTime < cursorTime || (rowTime === cursorTime && Number(row.id) < cursorId);
+      });
+    }
+    rows.sort((a, b) => {
+      const timeDifference =
+        new Date(b.created_at as string).getTime() - new Date(a.created_at as string).getTime();
+      return timeDifference || Number(b.id) - Number(a.id);
+    });
+    return { rows: rows.slice(0, Number(params[0])) };
+  }
+
   // ---- INSERT ----
   // INSERT INTO table (cols) VALUES ($1, $2, ...) [ON CONFLICT ...] [RETURNING ...]
   let m = s.match(/^INSERT INTO (\w+)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)(?:\s+ON CONFLICT\b.*?)?(?: RETURNING (.+))?$/i);
