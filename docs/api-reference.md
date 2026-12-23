@@ -589,6 +589,36 @@ stellar contract invoke \
 
 ---
 
+### `get_org_assignment_limit`
+
+**Type:** Read-only · No authentication required
+
+**Description**
+
+Returns the effective maximum number of active assignments a contributor may hold within the specified organization. The current contract applies the same limit to every organization (`ORG_ASSIGNMENT_LIMIT = 4`); changing the global pending-application cap does not change this assignment limit.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `org_id` | `Symbol` | Organization whose assignment limit is queried. |
+
+**Return value**
+
+`u32` — currently `4`. Assignment enforcement uses the same contract helper as this query.
+
+**Stellar CLI example**
+
+```bash
+stellar contract invoke \
+  --id <CONTRACT_ID> \
+  --network testnet \
+  -- get_org_assignment_limit \
+  --org_id rust_foundation
+```
+
+---
+
 ### `has_applied`
 
 **Type:** Read-only · No authentication required
@@ -1064,8 +1094,9 @@ List contract events with pagination and filtering across all organizations.
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
 | `start_date` | string (ISO-8601) | — | Filter events after this timestamp |
 | `end_date` | string (ISO-8601) | — | Filter events before this timestamp |
-| `page` | integer | `1` | 1-based page number; must be a positive safe integer |
+| `page` | integer | `1` | 1-based page number; positive safe integer. Cannot be combined with `cursor`. |
 | `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque continuation cursor returned in `pagination.next_cursor`; bound to the active filters. Omit `page` when continuing. |
 
 **Response `200`**
 ```json
@@ -1088,12 +1119,13 @@ List contract events with pagination and filtering across all organizations.
     "limit": 20,
     "offset": 0,
     "total_pages": 1,
+    "next_cursor": null,
     "has_more": false
   }
 }
 ```
 
-Malformed, repeated, fractional, suffixed, unsafe, or out-of-range `page` and `limit` values return `400` before the database is queried. **Other errors:** `500`.
+Malformed, repeated, fractional, suffixed, unsafe, or out-of-range `page` and `limit` values return `400` before the database is queried. The first page response can include `pagination.next_cursor`; pass it as `cursor` to fetch the next page without offset shifting when newer events arrive. Cursors are bound to `org_id`, `contributor`, `event_type`, `start_date`, and `end_date`; changing those filters, combining `cursor` with `page`, or supplying a malformed cursor returns `400`. **Other errors:** `500`.
 
 ---
 
@@ -1838,8 +1870,9 @@ List contract events with pagination and filtering.
 |---|---|---|---|
 | `org_id` | string | — | Filter by organization ID |
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
-| `page` | integer | `1` | 1-based page number; positive safe integer |
+| `page` | integer | `1` | 1-based page number; cannot be combined with `cursor` |
 | `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque cursor tied to active filters |
 
 **Response `200`**
 ```json
@@ -1849,6 +1882,7 @@ List contract events with pagination and filtering.
     "total": 0,
     "limit": 50,
     "offset": 0,
+    "next_cursor": null,
     "has_more": false
   }
 }

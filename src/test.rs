@@ -993,9 +993,9 @@ fn unit_vote_cap_change_rejects_votes_after_execution_without_mutation() {
         .try_vote_cap_change(&voters[3], &org, &proposal_id, &false);
     assert_eq!(
         result,
-        Err(soroban_sdk::Error::from_contract_error(
+        Err(Ok(soroban_sdk::Error::from_contract_error(
             ContractError::ProposalAlreadyExecuted as u32
-        ))
+        )))
     );
     let after = t.client.get_cap_change_proposal(&proposal_id).unwrap();
     assert_eq!(after.yes_votes, before.yes_votes);
@@ -1203,6 +1203,30 @@ fn unit_remaining_application_capacity_saturates_without_mutating_state() {
     assert_eq!(t.client.get_global_application_count(&contributor), count_before);
     assert!(t.client.has_applied(&contributor, &org, &1u32));
     assert!(t.client.has_applied(&contributor, &org, &2u32));
+    assert_eq!(t.env.events().all().len(), events_before);
+}
+
+// ---------------------------------------------------------------------------
+// UNIT TESTS — #1577: org assignment limit query mirrors enforcement source
+// ---------------------------------------------------------------------------
+
+/// get_org_assignment_limit must return the same constant the assign_issue
+/// guard enforces, must not be affected by global-cap overrides, and must not
+/// emit events (a pure query).
+#[test]
+fn unit_org_assignment_limit_query_matches_enforcement_source() {
+    use crate::storage::set_global_cap_override;
+    use soroban_sdk::testutils::Events;
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let org = t.org("limit");
+    t.client.initialize(&admin);
+    let events_before = t.env.events().all().len();
+
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
+    set_global_cap_override(&t.env, 1);
+    assert_eq!(t.client.get_org_assignment_limit(&org), 4);
     assert_eq!(t.env.events().all().len(), events_before);
 }
 
