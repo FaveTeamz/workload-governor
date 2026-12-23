@@ -1,4 +1,3 @@
-import { ShortcutHintBanner } from "./components/ShortcutHintBanner";
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -12,6 +11,7 @@ import { IssueCard } from "./components/IssueCard";
 import type { IssueStatus } from "./components/IssueCard";
 import { ToastContainer, useToast } from "./components/Toast";
 import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
+import { ShortcutHintBanner } from "./components/ShortcutHintBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useWallet, WALLET_DISCONNECTED_MESSAGE } from "./hooks/useWallet";
 import { useKeyboardShortcuts, type ShortcutHandler } from "./hooks/useKeyboardShortcuts";

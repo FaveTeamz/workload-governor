@@ -1679,7 +1679,7 @@ a, button, input, select, textarea {
   font-size: var(--text-xs);
   padding: 2px 7px;
   min-width: 26px;
-  color: var(--color-primary);
+  color: var(--color-text);
   box-shadow: 0 1px 0 var(--color-border);
 }
 
