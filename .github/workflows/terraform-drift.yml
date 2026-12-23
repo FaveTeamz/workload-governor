@@ -1,0 +1,55 @@
+name: Terraform Drift Review
+
+on:
+  schedule:
+    - cron: '23 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Read-only drift plan (${{ matrix.environment }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.8.5'
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Initialize read-only plan
+        working-directory: terraform/environments/${{ matrix.environment }}
+        run: terraform init -backend-config=../../backend-${{ matrix.environment }}.hcl -reconfigure
+      - name: Create plan without applying
+        id: plan
+        working-directory: terraform/environments/${{ matrix.environment }}
+        env:
+          TF_VAR_image_repository: ghcr.io/${{ github.repository }}
+          TF_VAR_image_tag: ${{ github.sha }}
+        run: |
+          set +e
+          terraform plan -no-color -detailed-exitcode -out=drift.tfplan > plan.txt 2>&1
+          result=$?
+          set -e
+          cat plan.txt
+          if [ "$result" -gt 2 ]; then exit "$result"; fi
+          terraform show -json drift.tfplan | python3 "$GITHUB_WORKSPACE/scripts/terraform-plan-impact.py" | tee impact.md
+          if [ "$result" -eq 2 ]; then echo 'Drift detected (plan only; no changes applied).' >> impact.md; fi
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+      - name: Add environment impact to job summary
+        if: always()
+        working-directory: terraform/environments/${{ matrix.environment }}
+        run: |
+          echo '### ${{ matrix.environment }} Terraform drift plan' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f impact.md ]; then cat impact.md >> "$GITHUB_STEP_SUMMARY"; else echo 'Plan did not produce an impact summary.' >> "$GITHUB_STEP_SUMMARY"; fi
