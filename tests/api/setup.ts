@@ -84,10 +84,22 @@ function evalCond(row: Row, cond: string, params: unknown[]): boolean {
   if (m) return Number(row[m[1]]) > Number(params[+m[2] - 1]);
   m = expression.match(/^(\w+)\s*<\s*\$(\d+)$/i);
   if (m) return Number(row[m[1]]) < Number(params[+m[2] - 1]);
-  m = expression.match(/^(\w+)\s*>=\s*\$(\d+)$/i);
-  if (m) return new Date(row[m[1]] as string) >= (params[+m[2] - 1] as Date);
-  m = expression.match(/^(\w+)\s*<=\s*\$(\d+)$/i);
-  if (m) return new Date(row[m[1]] as string) <= (params[+m[2] - 1] as Date);
+  // col >= $n / col <= $n (numeric or timestamp-aware)
+  m = expression.match(/^(\w+)\s*(>=|<=)\s*\$(\d+)$/i);
+  if (m) {
+    const value = row[m[1]];
+    const parameter = params[+m[3] - 1];
+    const timestampAware =
+      value instanceof Date || parameter instanceof Date ||
+      typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value);
+    const left = timestampAware
+      ? new Date(value as string | number | Date).getTime()
+      : Number(value);
+    const right = timestampAware
+      ? new Date(parameter as string | number | Date).getTime()
+      : Number(parameter);
+    return m[2] === '>=' ? left >= right : left <= right;
+  }
   return true;
 }
 
@@ -188,6 +200,55 @@ export function runQuery(sql: string, params: unknown[] = []): { rows: Row[] } {
     const [, alias, tableName, where] = m;
     const rows = filterRows(tbl(tableName), where, params);
     return { rows: [{ [alias]: String(rows.length) }] };
+  }
+
+  if (s.startsWith('WITH buckets AS')) {
+    const start = Number(params[0]);
+    const end = Number(params[1]);
+    const width = Number(params[2]);
+    const conditionMatch = s.match(/FROM contract_events WHERE (.+?) GROUP BY 1/i);
+    const filtered = filterRows(tbl('contract_events'), conditionMatch?.[1], params);
+    const counts = new Map<number, number>();
+    for (const row of filtered) {
+      const ledger = Number(row.ledger_seq);
+      if (ledger < start || ledger > end) continue;
+      const bucketStart = start + Math.floor((ledger - start) / width) * width;
+      counts.set(bucketStart, (counts.get(bucketStart) ?? 0) + 1);
+    }
+    const rows: Row[] = [];
+    for (let bucketStart = start; bucketStart <= end; bucketStart += width) {
+      rows.push({
+        bucket_start: String(bucketStart),
+        bucket_end: String(Math.min(bucketStart + width - 1, end)),
+        event_count: String(counts.get(bucketStart) ?? 0),
+      });
+    }
+    return { rows };
+  }
+
+  // ---- WITH buckets AS (...) — ledger histogram used by /counts/by-ledger ----
+  if (s.startsWith('WITH buckets AS')) {
+    const start = Number(params[0]);
+    const end = Number(params[1]);
+    const width = Number(params[2]);
+    const conditionMatch = s.match(/FROM contract_events WHERE (.+?) GROUP BY 1/i);
+    const filtered = filterRows(tbl('contract_events'), conditionMatch?.[1], params);
+    const counts = new Map<number, number>();
+    for (const row of filtered) {
+      const ledger = Number(row.ledger_seq);
+      if (ledger < start || ledger > end) continue;
+      const bucketStart = start + Math.floor((ledger - start) / width) * width;
+      counts.set(bucketStart, (counts.get(bucketStart) ?? 0) + 1);
+    }
+    const rows: Row[] = [];
+    for (let bucketStart = start; bucketStart <= end; bucketStart += width) {
+      rows.push({
+        bucket_start: String(bucketStart),
+        bucket_end: String(Math.min(bucketStart + width - 1, end)),
+        event_count: String(counts.get(bucketStart) ?? 0),
+      });
+    }
+    return { rows };
   }
 
   // ---- SELECT * / SELECT col,... ----

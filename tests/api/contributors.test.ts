@@ -15,7 +15,7 @@
 import request from "supertest";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
-import { MockPool, resetDb } from "./setup";
+import { MockPool, resetDb, tbl } from "./setup";
 
 // ---------------------------------------------------------------------------
 // Wire up the mock DB before the app is imported
@@ -479,6 +479,34 @@ describe("GET /api/contributors/:address/assignments", () => {
     );
     const elapsed = Date.now() - start;
     expect(elapsed).toBeLessThan(500);
+  });
+
+  it("filters organization rows and pagination metadata with the same scope", async () => {
+    tbl("assignments").push(
+      { contributor: ACTIVE_ADDR, org_id: "org_alpha", issue_id: 1, created_at: "2026-01-03T00:00:00.000Z" },
+      { contributor: ACTIVE_ADDR, org_id: "org_alpha", issue_id: 2, created_at: "2026-01-02T00:00:00.000Z" },
+      { contributor: ACTIVE_ADDR, org_id: "org_beta", issue_id: 3, created_at: "2026-01-01T00:00:00.000Z" },
+    );
+
+    const res = await request(app)
+      .get(`/api/contributors/${ACTIVE_ADDR}/assignments`)
+      .query({ org_id: "org_alpha", page: 2, limit: 1 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0].org_id).toBe("org_alpha");
+    expect(res.body.total).toBe(2);
+    expect(res.body.total_pages).toBe(2);
+    expect(res.body.has_more).toBe(false);
+  });
+
+  it("rejects invalid organization identifiers", async () => {
+    const res = await request(app)
+      .get(`/api/contributors/${ACTIVE_ADDR}/assignments`)
+      .query({ org_id: "bad/org" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("invalid_org_id");
   });
 });
 
