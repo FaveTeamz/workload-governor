@@ -1,6 +1,6 @@
-# vesting-backend Helm Chart
+# workload-governor Helm Chart
 
-Deploys the **WorkloadGovernor vesting-backend** service on any Kubernetes cluster.
+Deploys the **WorkloadGovernor** service on any Kubernetes cluster.
 The chart includes a `Deployment`, `Service`, `Ingress`, `HPA`, `ConfigMap`, and
 an `ExternalSecret` (via the [External Secrets Operator](https://external-secrets.io/)).
 
@@ -23,12 +23,12 @@ helm repo add workload-governor https://faveteamz.github.io/workload-governor
 helm repo update
 
 # Dry-run first
-helm install vesting-backend workload-governor/vesting-backend \
+helm install workload-governor workload-governor/workload-governor \
   --dry-run --debug \
   --set config.CONTRACT_ID=<YOUR_CONTRACT_ID>
 
 # Install
-helm install vesting-backend workload-governor/vesting-backend \
+helm install workload-governor workload-governor/workload-governor \
   --namespace vesting \
   --create-namespace \
   --set config.CONTRACT_ID=<YOUR_CONTRACT_ID>
@@ -41,7 +41,7 @@ helm install vesting-backend workload-governor/vesting-backend \
 kind create cluster --name wg-dev
 
 # Install from local chart directory
-helm install vesting-backend ./helm/vesting-backend \
+helm install workload-governor ./helm/workload-governor \
   --namespace vesting \
   --create-namespace \
   --set externalSecrets.enabled=false \
@@ -50,7 +50,7 @@ helm install vesting-backend ./helm/vesting-backend \
 
 # Verify
 kubectl get all -n vesting
-helm test vesting-backend -n vesting
+helm test workload-governor -n vesting
 ```
 
 ---
@@ -58,7 +58,7 @@ helm test vesting-backend -n vesting
 ## Upgrade
 
 ```bash
-helm upgrade vesting-backend workload-governor/vesting-backend \
+helm upgrade workload-governor workload-governor/workload-governor \
   --namespace vesting \
   --reuse-values \
   --set image.tag=<NEW_TAG>
@@ -69,7 +69,7 @@ helm upgrade vesting-backend workload-governor/vesting-backend \
 ## Uninstall
 
 ```bash
-helm uninstall vesting-backend --namespace vesting
+helm uninstall workload-governor --namespace vesting
 ```
 
 ---
@@ -104,7 +104,7 @@ All values can be overridden with `--set key=value` or a custom `-f values.yaml`
 | `ingress.enabled` | `true` | Create Ingress resource |
 | `ingress.className` | `nginx` | Ingress class |
 | `ingress.annotations` | See values.yaml | Custom annotations (supports cert-manager) |
-| `ingress.hosts` | `vesting-backend.example.com` | Hostname rules |
+| `ingress.hosts` | `workload-governor.example.com` | Hostname rules |
 | `ingress.tls` | See values.yaml | TLS secret mappings |
 | `ingress.tls[].secretName` | `""` | TLS secret name; leave empty to auto-generate as `<release-name>-tls` |
 
@@ -134,7 +134,7 @@ ingress:
 3. Install or upgrade the chart:
 
 ```bash
-helm upgrade --install vesting-backend ./helm/vesting-backend \
+helm upgrade --install workload-governor ./helm/workload-governor \
   -f my-values.yaml \
   --namespace vesting
 ```
@@ -186,6 +186,19 @@ ingress:
 | `externalSecrets.secretStoreKind` | `ClusterSecretStore` | Store kind |
 | `externalSecrets.refreshInterval` | `1h` | Refresh interval |
 | `externalSecrets.secrets` | See values.yaml | Secret key mappings |
+| `existingSecret` | `""` | Reference a Kubernetes Secret in the release namespace when External Secrets Operator is disabled |
+
+For AWS Secrets Manager or Vault, configure the corresponding `SecretStore`
+or `ClusterSecretStore`, then set `externalSecrets.secretStoreName` and
+`externalSecrets.secretStoreKind`. Each `externalSecrets.secrets` item maps
+`remoteRef.key` and an optional `remoteRef.property` to a workload environment
+variable through `secretKey`.
+
+For a pre-created Kubernetes Secret, set `externalSecrets.enabled=false`
+and `existingSecret` to its name. The deployment imports its keys as
+environment variables. Store and rotate secret values through the mechanism
+that provisions the Secret.
+
 
 Secrets synced by default:
 
@@ -199,14 +212,14 @@ Secrets synced by default:
 To disable and use a plain Kubernetes Secret instead:
 
 ```bash
-helm install vesting-backend ./helm/vesting-backend \
+helm install workload-governor ./helm/workload-governor \
   --set externalSecrets.enabled=false
 ```
 
 Then create the secret manually:
 
 ```bash
-kubectl create secret generic vesting-backend-secrets \
+kubectl create secret generic workload-governor-secrets \
   --from-literal=ADMIN_TOKEN=<token> \
   --from-literal=STELLAR_SECRET_KEY=<key> \
   --from-literal=DATABASE_URL=<url> \
@@ -231,12 +244,12 @@ The chart is published as a Helm repository on GitHub Pages.
 
 ```bash
 # From repo root — package and index
-helm package helm/vesting-backend --destination docs/helm-charts/
+helm package helm/workload-governor --destination docs/helm-charts/
 helm repo index docs/helm-charts/ --url https://faveteamz.github.io/workload-governor/helm-charts
 
 # Push and the gh-pages workflow will deploy automatically
 git add docs/helm-charts/
-git commit -m "chore: publish vesting-backend chart"
+git commit -m "chore: publish workload-governor chart"
 git push
 ```
 
@@ -250,3 +263,47 @@ The GitHub Actions workflow at `.github/workflows/helm-release.yml` automates th
 - [Admin key rotation](../../docs/runbooks/admin-key-rotation.md)
 - [Cap emergency increase](../../docs/runbooks/cap-emergency-increase.md)
 - [Incident response](../../docs/runbooks/incident-response.md)
+
+## Prometheus Operator ServiceMonitor
+
+The chart does not require Prometheus Operator CRDs by default. Enable discovery
+only in clusters that have the `monitoring.coreos.com/v1` ServiceMonitor CRD:
+
+```yaml
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels:
+    release: prometheus
+  # Optional when METRICS_TOKEN protects GET /metrics.
+  bearerTokenSecretName: workload-governor-metrics
+  bearerTokenSecretKey: token
+```
+
+The monitor selects the chart's Service labels and only scrapes the release
+namespace. `additionalLabels` are applied to the ServiceMonitor metadata so a
+Prometheus instance can select it. Helm stops with a clear error if monitoring
+is enabled but the CRD capability is absent.
+
+## Startup budget and pod spread
+
+`startupProbe` is enabled by default. Helm calculates its budget as
+`initialDelaySeconds + periodSeconds * failureThreshold` and rejects a budget
+above `deployment.progressDeadlineSeconds` (600 seconds by default). Disable
+it with `startupProbe.enabled: false` only when the process starts within the
+readiness/liveness window. The rendering check covers both the disabled case
+and an over-budget configuration.
+
+Optional topology spread constraints are release scoped by the chart, so two
+releases do not count each other's pods:
+
+```yaml
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+```

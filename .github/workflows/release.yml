@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - 'v*.*.*'
 
 permissions:
   contents: write
@@ -15,6 +13,9 @@ jobs:
     name: Build WASM & Create GitHub Release
     runs-on: ubuntu-latest
     environment: production
+    if: github.repository == 'FaveTeamz/workload-governor' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,12 +46,33 @@ jobs:
           sha256sum workload_governor.wasm > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Write release manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, platform, subprocess
+          artifact = pathlib.Path('artifacts/workload_governor.wasm')
+          manifest = {
+              'schema_version': 1,
+              'repository': os.environ['GITHUB_REPOSITORY'],
+              'release': os.environ['GITHUB_REF_NAME'],
+              'commit': os.environ['GITHUB_SHA'],
+              'artifact': artifact.name,
+              'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest(),
+              'size_bytes': artifact.stat().st_size,
+              'target': 'wasm32v1-none',
+              'rustc': subprocess.check_output(['rustc', '--version'], text=True).strip(),
+              'runner': platform.platform(),
+          }
+          pathlib.Path('artifacts/release-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          PY
+
       - name: Create GitHub Release and Upload Assets
         uses: softprops/action-gh-release@v3
         with:
           files: |
             artifacts/workload_governor.wasm
             artifacts/SHA256SUMS.txt
+            artifacts/release-manifest.json
           generate_release_notes: true
           body: |
             ## Workload Governor Contract Release ${{ github.ref_name }}
@@ -58,6 +80,7 @@ jobs:
             ### Artifacts
             - `workload_governor.wasm`: Optimized Soroban smart contract binary.
             - `SHA256SUMS.txt`: SHA256 checksum file for verifying artifact integrity.
+            - `release-manifest.json`: Build provenance, target, size, and SHA256 metadata.
 
             Refer to [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for full details.
         env:

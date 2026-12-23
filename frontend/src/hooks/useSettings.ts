@@ -11,7 +11,6 @@
  */
 
 import { useState, useEffect, useCallback } from "react";
-import i18n from "../i18n";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -81,9 +80,6 @@ function applyTheme(theme: Theme): void {
 
 function applyLanguage(lang: Language): void {
   document.documentElement.lang = lang;
-  if (i18n.language !== lang) {
-    i18n.changeLanguage(lang);
-  }
 }
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
@@ -102,6 +98,24 @@ export function useSettings(address: string | null): UseSettingsReturn {
     setSettings(next);
     applyTheme(next.theme);
     applyLanguage(next.language);
+  }, [address]);
+
+  // Cross-tab synchronisation: pick up writes made by other tabs.
+  // The `storage` event does NOT fire in the tab that called setItem, so
+  // there is no risk of echoing our own writes back.
+  useEffect(() => {
+    function handleStorage(event: StorageEvent): void {
+      if (event.key !== storageKey(address)) return;
+      const next = load(address);
+      applyTheme(next.theme);
+      applyLanguage(next.language);
+      setSettings(next);
+    }
+
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+    };
   }, [address]);
 
   // Apply DOM effects whenever settings change.

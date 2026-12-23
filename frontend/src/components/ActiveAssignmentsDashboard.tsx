@@ -12,6 +12,7 @@
  */
 
 import { useActiveAssignments, type OrgGroup } from "../hooks/useActiveAssignments";
+import { useState } from "react";
 import { EmptyState } from "./EmptyState";
 import { IssueCardSkeleton } from "./SkeletonScreens";
 
@@ -72,9 +73,10 @@ function OrgCapacityBar({ org, count, cap }: OrgCapacityBarProps) {
 interface AssignmentRowProps {
   issueId: string;
   assignedDate: string;
+  org?: string;
 }
 
-function AssignmentRow({ issueId, assignedDate }: AssignmentRowProps) {
+function AssignmentRow({ issueId, assignedDate, org }: AssignmentRowProps) {
   const formatted = new Date(assignedDate).toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
@@ -83,6 +85,7 @@ function AssignmentRow({ issueId, assignedDate }: AssignmentRowProps) {
 
   return (
     <li className="aad-assignment-row">
+      {org && <span className="aad-assignment-row__org">{org}</span>}
       <span className="aad-assignment-row__issue" aria-label={`Issue #${issueId}`}>
         #{issueId}
       </span>
@@ -101,7 +104,7 @@ function AssignmentRow({ issueId, assignedDate }: AssignmentRowProps) {
 // OrgSection
 // ---------------------------------------------------------------------------
 
-function OrgSection({ group }: { group: OrgGroup }) {
+function OrgSection({ group, showCapacity = true }: { group: OrgGroup; showCapacity?: boolean }) {
   return (
     <section
       className="aad-org-section"
@@ -111,7 +114,7 @@ function OrgSection({ group }: { group: OrgGroup }) {
         <h3 className="aad-org-section__name">{group.org}</h3>
       </div>
 
-      <OrgCapacityBar org={group.org} count={group.count} cap={group.cap} />
+      {showCapacity && <OrgCapacityBar org={group.org} count={group.count} cap={group.cap} />}
 
       <ul className="aad-assignment-list" aria-label={`Issue list for ${group.org}`}>
         {group.assignments.map((a) => (
@@ -139,6 +142,7 @@ export function ActiveAssignmentsDashboard({
   contributor,
 }: ActiveAssignmentsDashboardProps) {
   const { groups, loadState, error, reload } = useActiveAssignments(contributor);
+  const [view, setView] = useState<"grouped" | "flat">("grouped");
 
   if (!contributor) {
     return (
@@ -211,11 +215,47 @@ export function ActiveAssignmentsDashboard({
         </button>
       </div>
 
-      <div className="aad-org-list">
-        {groups.map((group) => (
-          <OrgSection key={group.org} group={group} />
-        ))}
+      <p className="aad-total" aria-live="polite">
+        {groups.reduce((total, group) => total + group.count, 0)} active assignments
+      </p>
+
+      <div className="aad-view-toggle" role="group" aria-label="Assignment view">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-pressed={view === "grouped"}
+          onClick={() => setView("grouped")}
+        >
+          By organization
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-pressed={view === "flat"}
+          onClick={() => setView("flat")}
+        >
+          All assignments
+        </button>
       </div>
+
+      {view === "grouped" ? (
+        <div className="aad-org-list">
+          {groups.map((group) => (
+            <details className="aad-org-details" key={group.org} open>
+              <summary aria-label={`${group.org}: ${group.count} assignments`}>
+                <OrgCapacityBar org={group.org} count={group.count} cap={group.cap} />
+              </summary>
+              <OrgSection group={group} showCapacity={false} />
+            </details>
+          ))}
+        </div>
+      ) : (
+        <ul className="aad-assignment-list aad-assignment-list--flat" aria-label="All active assignments">
+          {groups.flatMap((group) => group.assignments.map((assignment) => (
+            <AssignmentRow key={`${assignment.org}-${assignment.issueId}`} org={assignment.org} issueId={assignment.issueId} assignedDate={assignment.assignedDate} />
+          )))}
+        </ul>
+      )}
     </section>
   );
 }

@@ -11,7 +11,7 @@
  * All three actions open TxConfirmModal, optimistically update state, and revert on error.
  */
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useMaintainerAuth } from "../hooks/useMaintainerAuth";
 import { useWallet } from "../hooks/useWallet";
 import { Modal } from "../components/Modal";
@@ -258,6 +258,7 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
+  const [compactRows, setCompactRows] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -267,6 +268,12 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
     action: ActionType;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const previousWallet = useRef(publicKey);
+  useEffect(() => {
+    if (previousWallet.current && !publicKey) setPendingAction(null);
+    previousWallet.current = publicKey;
+  }, [publicKey]);
 
   // ── Fetch items ─────────────────────────────────────────────────────────────
 
@@ -306,7 +313,7 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
   }
 
   async function executeAction() {
-    if (!pendingAction) return;
+    if (!pendingAction || !publicKey) return;
     const { item, action } = pendingAction;
 
     setConfirmBusy(true);
@@ -366,19 +373,8 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
     );
   }
 
-  if (authStatus === "no-wallet") {
-    return (
-      <main className="error-page" aria-labelledby="nw-heading">
-        <span className="error-page__code" aria-hidden="true">🔒</span>
-        <h1 id="nw-heading">Wallet not connected</h1>
-        <p>Connect your Freighter wallet to access the maintainer dashboard.</p>
-        <a href="#/" className="btn btn-secondary">← Back to home</a>
-      </main>
-    );
-  }
-
-  if (authStatus === "forbidden") {
-    return <ForbiddenPage />;
+  if (authStatus === "no-wallet" || authStatus === "forbidden") {
+    return <ForbiddenPage publicKey={authStatus === "forbidden" ? publicKey : null} />;
   }
 
   // ── Paginate ────────────────────────────────────────────────────────────────
@@ -446,8 +442,13 @@ export function MaintainerDashboard({ orgId, apiBase = "/api", initialItems }: P
             <EmptyState variant="no-applications" compact />
           ) : (
             <>
-              <div className="table-wrap" role="region" aria-label="Work items" tabIndex={0}>
-                <table className="table">
+              <div className="md-table-density" role="group" aria-label="Review table density">
+                <span>Row spacing</span>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={!compactRows} onClick={() => setCompactRows(false)}>Comfortable</button>
+                <button type="button" className="btn btn-ghost btn-sm" aria-pressed={compactRows} onClick={() => setCompactRows(true)}>Compact</button>
+              </div>
+              <div className={`table-wrap${compactRows ? " table-wrap--compact" : ""}`} role="region" aria-label="Work items" tabIndex={0}>
+                <table className={`table${compactRows ? " table--compact" : ""}`}>
                   <caption className="table__caption">
                     {items.length} item{items.length !== 1 ? "s" : ""} for {orgId}
                   </caption>

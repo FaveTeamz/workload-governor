@@ -13,8 +13,8 @@ on:
 
 # Cancel in-flight runs for the same ref on new push
 concurrency:
-  group: contract-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,8 +29,18 @@ jobs:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
 
       - name: Install Rust stable with fmt + clippy
         uses: dtolnay/rust-toolchain@stable
@@ -38,7 +48,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -60,8 +70,18 @@ jobs:
     name: Test & Coverage
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
 
       - name: Install Rust stable with llvm-tools
         uses: dtolnay/rust-toolchain@stable
@@ -70,7 +90,7 @@ jobs:
           targets: wasm32v1-none
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -110,8 +130,18 @@ jobs:
     name: Build WASM & Size Budget Check
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
 
       - name: Install Rust stable with wasm targets
         uses: dtolnay/rust-toolchain@stable
@@ -119,7 +149,7 @@ jobs:
           targets: wasm32v1-none, wasm32-unknown-unknown
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -174,6 +204,8 @@ jobs:
     # Run on every push to main AND on every PR (so the artifact is available
     # for review). Acceptance criterion: artifact uploaded on every main merge.
     if: github.event_name != 'schedule'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -183,7 +215,7 @@ jobs:
           targets: wasm32v1-none
 
       - name: Restore cargo and target cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -233,14 +265,24 @@ jobs:
     name: Fuzz (10 min)
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure sccache
+        run: |
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
 
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index/
@@ -279,6 +321,8 @@ jobs:
     name: Dependency Audit
     runs-on: ubuntu-latest
     if: github.event_name != 'schedule'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 

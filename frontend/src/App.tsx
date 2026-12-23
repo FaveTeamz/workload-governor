@@ -1,15 +1,21 @@
+import { LanguageSelector } from "./components/LanguageSelector";
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { OnboardingWizard, GetStartedButton } from "./components/OnboardingWizard";
 import { MaintainerPanel } from "./components/MaintainerPanel";
 import type { Application, Assignment } from "./components/MaintainerPanel";
+import { ContributorActivity } from "./components/ContributorActivity";
 import { ActivityFeed } from "./components/ActivityFeed";
 import { ActivityPage } from "./components/ActivityPage";
 import { IssueCard } from "./components/IssueCard";
 import type { IssueStatus } from "./components/IssueCard";
 import { ToastContainer, useToast } from "./components/Toast";
 import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
-import { useWallet } from "./hooks/useWallet";
+import { ShortcutHintBanner } from "./components/ShortcutHintBanner";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import NetworkBanner from "./components/NetworkBanner";
+import { useWallet, WALLET_DISCONNECTED_MESSAGE } from "./hooks/useWallet";
 import { useKeyboardShortcuts, type ShortcutHandler } from "./hooks/useKeyboardShortcuts";
 import "./app.css";
 
@@ -53,6 +59,13 @@ export default function App() {
   const [assignments, setAssignments] = useState(DEMO_ASGNS);
   const [issues, setIssues] = useState<DemoIssue[]>(INITIAL_ISSUES);
   const { toasts, add: addToast, remove: removeToast } = useToast();
+  const previousWallet = useRef(wallet.publicKey);
+  useEffect(() => {
+    if (previousWallet.current && !wallet.publicKey) {
+      addToast(WALLET_DISCONNECTED_MESSAGE, "info");
+    }
+    previousWallet.current = wallet.publicKey;
+  }, [wallet.publicKey, addToast]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   // Ref to the search/filter input so '/' can focus it
@@ -77,12 +90,13 @@ export default function App() {
     addToast(`Revoked "${asgn.issueTitle}"`, "info");
   }
 
+  const helpShortcut: ShortcutHandler = {
+    key: '?',
+    description: 'Open this keyboard shortcuts help modal',
+    handler: () => setShortcutsOpen(true),
+  };
   const shortcuts: ShortcutHandler[] = [
-    {
-      key: '?',
-      description: 'Open this keyboard shortcuts help modal',
-      handler: () => setShortcutsOpen(true),
-    },
+    helpShortcut,
     {
       key: '/',
       description: 'Focus the search / filter input',
@@ -131,15 +145,25 @@ export default function App() {
         Skip to main content
       </a>
 
+      <NetworkBanner
+        walletConnected={Boolean(wallet.publicKey)}
+        walletNetwork={wallet.walletNetwork}
+        onReconnect={wallet.connect}
+        isReconnecting={wallet.connecting}
+        recoveryError={wallet.error}
+      />
+
       <NavBar
         walletAddress={wallet.publicKey}
         walletError={wallet.error}
-        networkMismatch={wallet.networkMismatch}
+        connecting={wallet.connecting}
         onConnect={wallet.connect}
         onDisconnect={wallet.disconnect}
       />
 
       <main id="main-content" className="app-main" tabIndex={-1}>
+        {/* A crash in one view shows a per-view fallback and resets on navigation (#1265). */}
+        <ErrorBoundary variant="view" label={hash || "#/"} resetKey={hash}>
         {hash === "#/activity" ? (
           <ActivityPage />
         ) : (
@@ -148,6 +172,8 @@ export default function App() {
               <span className="app-logo" aria-hidden="true">⚙</span>
               <h1>WorkloadGovernor</h1>
               <GetStartedButton />
+              <LanguageSelector />
+              <ThemeToggle />
             </header>
 
             {/* Open issues — optimistic apply */}
@@ -175,15 +201,17 @@ export default function App() {
               onComplete={handleComplete}
               onRevoke={handleRevoke}
             />
+            {wallet.publicKey && <ContributorActivity key={wallet.publicKey} address={wallet.publicKey} />}
             <ActivityFeed apiBase="/api" network="testnet" />
           </>
         )}
+        </ErrorBoundary>
       </main>
 
       <OnboardingWizard />
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
-      {/* Keyboard shortcut help modal — triggered by '?' key */}
+      {!shortcutsOpen && <ShortcutHintBanner shortcut={helpShortcut} onShowHelp={helpShortcut.handler} />}
       <KeyboardShortcutsModal
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}

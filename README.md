@@ -110,7 +110,26 @@ Step-by-step operator runbooks for production scenarios:
 | [docs/runbooks/admin-key-rotation.md](docs/runbooks/admin-key-rotation.md) | Two-step admin key transfer procedure |
 | [docs/runbooks/cap-emergency-increase.md](docs/runbooks/cap-emergency-increase.md) | Governance vote + contract upgrade to raise contributor caps |
 | [docs/runbooks/incident-response.md](docs/runbooks/incident-response.md) | What to do when a bug is found post-deploy (freeze strategy included) |
-| [docs/runbooks/protocol-upgrade.md](docs/runbooks/protocol-upgrade.md) | Network protocol upgrade handling, testnet verification, and rollback |
+| [docs/runbooks/protocol-upgrade.md](docs/runbooks/protocol-upgrade.md) | Stellar protocol rehearsal, Mainnet health checks, RPC failover, and rollback |
+
+## TTL Configuration
+
+Application entries use a temporary TTL controlled by `APP_TTL_LEDGERS` (currently 17 280 ledgers ≈ 24 h at 5 s/ledger).
+
+Before submitting a configuration change, administrative clients should validate the proposed value against the platform bounds:
+
+```bash
+stellar contract invoke --id <CONTRACT_ID> --network testnet -- get_ttl_bounds
+# returns: (1, 535000)
+```
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `APP_TTL_MIN` | 1 | Minimum accepted TTL (1 ledger) |
+| `APP_TTL_MAX` | 535 000 | Maximum accepted TTL (Soroban platform cap, ≈ 31 days) |
+| `APP_TTL_LEDGERS` | 17 280 | Current operational setting (≈ 24 h) |
+
+A proposed value is valid when `APP_TTL_MIN <= proposed <= APP_TTL_MAX`. The bounds are compile-time constants; they are unaffected by any runtime state changes.
 
 ## Building
 

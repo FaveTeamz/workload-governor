@@ -59,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 // ---------------------------------------------------------------------------
@@ -92,6 +93,33 @@ describe("TransactionHistoryLog — first page", () => {
       expect(screen.getAllByText("Applied").length).toBeGreaterThan(0);
       expect(screen.getAllByText("stellar-org").length).toBeGreaterThan(0);
     });
+  });
+});
+
+describe("TransactionHistoryLog — local notes", () => {
+  it("saves a note across remounts and removes the stored note", async () => {
+    mockFetch(makeResponse());
+    const view = render(<TransactionHistoryLog contributorAddress={MOCK_ADDRESS} network="testnet" />);
+    const note = await screen.findByRole("textbox", { name: /private note for transaction tx-0/i });
+    fireEvent.change(note, { target: { value: "Reviewed for grant payout" } });
+    expect(window.localStorage.getItem('workload-governor:transaction-note:["testnet","tx-0"]')).toBe("Reviewed for grant payout");
+
+    view.unmount();
+    mockFetch(makeResponse());
+    render(<TransactionHistoryLog contributorAddress={MOCK_ADDRESS} network="testnet" />);
+    const restored = await screen.findByRole("textbox", { name: /private note for transaction tx-0/i });
+    expect(restored).toHaveValue("Reviewed for grant payout");
+    fireEvent.click(screen.getByRole("button", { name: /remove note for transaction tx-0/i }));
+    expect(window.localStorage.getItem('workload-governor:transaction-note:["testnet","tx-0"]')).toBeNull();
+    expect(restored).toHaveValue("");
+  });
+
+  it("keeps notes separate for different networks", async () => {
+    window.localStorage.setItem('workload-governor:transaction-note:["mainnet","tx-0"]', "Mainnet only");
+    mockFetch(makeResponse());
+    render(<TransactionHistoryLog contributorAddress={MOCK_ADDRESS} network="testnet" />);
+    expect(await screen.findByRole("textbox", { name: /private note for transaction tx-0/i })).toHaveValue("");
+    expect(window.localStorage.getItem('workload-governor:transaction-note:["mainnet","tx-0"]')).toBe("Mainnet only");
   });
 });
 

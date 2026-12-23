@@ -18,6 +18,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
@@ -46,16 +47,36 @@ jobs:
           cache-from: type=gha
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:test-scan
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
           vuln-type: 'os,library'
-          severity: 'CRITICAL'
+          severity: 'CRITICAL,HIGH'
+          trivyignores: .trivyignore
+
+      - name: Generate Trivy SARIF report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:test-scan
+          format: 'sarif'
+          output: trivy-results.sarif
+          exit-code: '0'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-results.sarif
 
       - name: Build and push
+        id: publish
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -64,3 +85,28 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Verify published tags resolve to the built digest
+        env:
+          EXPECTED_DIGEST: ${{ steps.publish.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          SOURCE_REVISION: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_DIGEST" || { echo "Build did not report an image digest" >&2; exit 1; }
+          while IFS= read -r image_ref; do
+            [ -n "$image_ref" ] || continue
+            actual_digest="$(docker buildx imagetools inspect "$image_ref" | awk '/^Digest:/ { print $2; exit }')"
+            if [ "$actual_digest" != "$EXPECTED_DIGEST" ]; then
+              echo "Digest mismatch for $image_ref: expected $EXPECTED_DIGEST, got ${actual_digest:-missing}" >&2
+              exit 1
+            fi
+          done <<< "$IMAGE_TAGS"
+          {
+            echo "## Published container image"
+            echo "- Source revision: \`$SOURCE_REVISION\`"
+            echo "- Immutable digest: \`${IMAGE_NAME}@$EXPECTED_DIGEST\`"
+            echo "- Tags verified:"
+            while IFS= read -r image_ref; do [ -n "$image_ref" ] && echo "  - \`$image_ref\`"; done <<< "$IMAGE_TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"

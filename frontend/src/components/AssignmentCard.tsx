@@ -4,6 +4,7 @@
  * Added `status` prop with icon + label so state is never communicated
  * by color alone.
  */
+import { useState } from "react";
 import { Icon, type IconName } from "./Icon";
 
 export type AssignmentStatus = "assigned" | "completed" | "revoked";
@@ -24,6 +25,8 @@ export interface AssignmentCardProps {
   org: string;
   title: string;
   contributor: string;
+  /** Public issue URL; defaults to this app's organization-specific issue route. */
+  issueUrl?: string;
   /** Defaults to "assigned" */
   status?: AssignmentStatus;
   onComplete?: (issueId: string) => void;
@@ -35,11 +38,30 @@ export function AssignmentCard({
   org,
   title,
   contributor,
+  issueUrl,
   status = "assigned",
   onComplete,
   onRevoke,
 }: AssignmentCardProps) {
   const { icon, label } = STATUS_META[status];
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
+  const link = issueUrl ?? `/orgs/${encodeURIComponent(org)}/issues/${encodeURIComponent(issueId)}`;
+  const summary = [
+    `Assignment: ${title}`,
+    `Organization: ${org}`,
+    `Issue: #${issueId}`,
+    `Status: ${label}`,
+    `Link: ${link}`,
+  ].filter((line) => !line.endsWith(": ")).join("\n");
+
+  async function copySummary() {
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopyState("copied");
+    } catch {
+      setCopyState("error");
+    }
+  }
 
   return (
     <article
@@ -65,6 +87,15 @@ export function AssignmentCard({
       </div>
 
       <h3 className="assignment-card__title">{title}</h3>
+
+      <div className="assignment-card__summary">
+        <h4>Shareable summary</h4>
+        <pre aria-label="Assignment summary preview">{summary}</pre>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copySummary()}>
+          {copyState === "copied" ? "Copied summary" : "Copy summary"}
+        </button>
+        {copyState === "error" && <span role="alert">Could not copy summary.</span>}
+      </div>
 
       <div className="assignment-card__actions">
         {onComplete && status === "assigned" && (

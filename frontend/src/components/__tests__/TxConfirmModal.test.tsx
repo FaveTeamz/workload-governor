@@ -4,6 +4,20 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TxConfirmModal from '../TxConfirmModal';
 import type { UseTxModal, TxDetails } from '../../hooks/useTxModal';
 
+// TxConfirmModal now reads wallet state via useWalletContext.
+// Provide a stable no-op default so keyboard/focus tests are unaffected.
+vi.mock('../../context/WalletContext', () => ({
+  useWalletContext: () => ({
+    publicKey: 'GABC1234',
+    networkMismatch: false,
+    error: null,
+    connecting: false,
+    isInstalled: true,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  }),
+}));
+
 const defaultDetails: TxDetails = {
   action: 'Apply for issue #42 in stellar-org',
   target: 'org: stellar-org / issue: #42',
@@ -18,6 +32,8 @@ function makeModal(overrides: Partial<UseTxModal> = {}): UseTxModal {
     state: { status: 'idle' },
     confirm: vi.fn(),
     setLoading: vi.fn(),
+    setSubmitting: vi.fn(),
+    setConfirmed: vi.fn(),
     setError: vi.fn(),
     close: vi.fn(),
     _resolve: vi.fn(),

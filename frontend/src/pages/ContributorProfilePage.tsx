@@ -297,13 +297,26 @@ function WithdrawSection({ address, apiBase, onWithdrawn }: WithdrawSectionProps
 
 function SkeletonProfile() {
   return (
-    <main className="cpp" id="main-content" tabIndex={-1}>
-      <div className="cpp-header">
-        <div className="cpp-skeleton cpp-skeleton--title" aria-busy="true" aria-label="Loading profile…" />
-        <div className="cpp-skeleton cpp-skeleton--subtitle" aria-busy="true" />
+    <main className="cpp" id="main-content" tabIndex={-1} aria-busy="true" aria-label="Loading profile…">
+      <div className="cpp-header" aria-hidden="true">
+        <div className="cpp-header__identity">
+          <div className="cpp-skeleton cpp-skeleton--title" />
+          <div className="cpp-skeleton cpp-skeleton--subtitle" />
+        </div>
+        <div className="cpp-header__actions">
+          <div className="cpp-skeleton cpp-skeleton--share" />
+        </div>
       </div>
-      <div className="cpp-skeleton cpp-skeleton--gauge" aria-busy="true" />
-      <div className="cpp-skeleton cpp-skeleton--section" aria-busy="true" />
+      <div className="cpp-gauge-section" aria-hidden="true">
+        <div className="cpp-section-title cpp-skeleton cpp-skeleton--heading" />
+        <div className="cpp-gauge-wrap">
+          <div className="cpp-skeleton cpp-skeleton--gauge" />
+        </div>
+      </div>
+      <div className="cpp-orgs-section" aria-hidden="true">
+        <div className="cpp-section-title cpp-skeleton cpp-skeleton--heading" />
+        <div className="cpp-org-row cpp-skeleton cpp-skeleton--section" />
+      </div>
     </main>
   );
 }
@@ -317,7 +330,7 @@ export function ContributorProfilePage() {
   const navigate    = useNavigate();
   const wallet      = useWallet();
 
-  const { profile, state, error, refresh } = useContributorProfile(API_BASE, address);
+  const { profile, state, error, refresh, lastUpdated, isRefreshing } = useContributorProfile(API_BASE, address);
 
   const isOwnProfile =
     !!wallet.publicKey &&
@@ -360,7 +373,7 @@ export function ContributorProfilePage() {
     );
   }
 
-  if (state === 'error') {
+  if (state === 'error' && !profile) {
     return (
       <main className="cpp" id="main-content" tabIndex={-1}>
         <ErrorState
@@ -395,6 +408,26 @@ export function ContributorProfilePage() {
         </div>
 
         <div className="cpp-header__actions">
+          <div className="cpp-refresh">
+            {lastUpdated && (
+              <span className="cpp-refresh__timestamp" data-testid="last-refreshed">
+                Last updated{' '}
+                <time dateTime={lastUpdated.toISOString()} title={lastUpdated.toISOString()}>
+                  {relativeTime(lastUpdated.toISOString())}
+                </time>
+              </span>
+            )}
+            <button
+              className="btn btn-secondary cpp-refresh__btn"
+              onClick={refresh}
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
+              type="button"
+              aria-label="Refresh profile"
+            >
+              {isRefreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
           <button
             className={`btn ${shareCopied ? 'btn-secondary cpp-share-btn--copied' : 'btn-secondary'} cpp-share-btn`}
             onClick={handleShare}
@@ -415,6 +448,13 @@ export function ContributorProfilePage() {
           </button>
         </div>
       </div>
+
+      {state === 'error' && (
+        <div className="cpp-refresh-error" role="alert">
+          Unable to refresh profile. Showing the last successfully loaded data
+          {lastUpdated ? ` from ${relativeTime(lastUpdated.toISOString())}` : ''}.
+        </div>
+      )}
 
       {/* ── Global cap gauge ───────────────────────────────────────────── */}
       <section className="cpp-gauge-section" aria-label="Global application cap">

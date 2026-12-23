@@ -9,6 +9,99 @@ WorkloadGovernor exposes two interfaces:
 
 ---
 
+## HTTP rate limits
+
+The backend uses Redis token buckets shared by all instances. Limits are applied per request IP for public and webhook paths, and per Stellar address for `apply` and `withdraw` paths:
+
+| Request tier | Limit |
+|---|---:|
+| Public endpoints | 120 requests per minute |
+| `apply` and `withdraw` | 30 requests per minute |
+| Webhook paths | 300 requests per minute |
+
+Contributor identity is read from the request body's `contributor`, `address`, `stellarAddress`, or `stellar_address` field, or the `X-Stellar-Address` header; if no address is supplied, the request IP is used. Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. Exceeded limits return HTTP 429 with `Retry-After`. When Redis is unavailable, the service logs a warning and applies process-local limits until Redis recovers.
+
+---
+
+## REST API — Streaming
+
+### `GET /api/events/stream` — Server-Sent Events (SSE)
+
+Establishes a persistent HTTP connection over which the server pushes live contract events to the client in real time. Replaces the need for clients to poll `GET /api/orgs/:orgId/issues`.
+
+**Query parameters**
+
+| Parameter     | Type   | Required | Description |
+|---------------|--------|----------|-------------|
+| `orgId`       | string | No       | Filter events to a specific organisation. Omit to receive events for all orgs. |
+| `contributor` | string | No       | Filter events to a specific contributor Stellar address (G…). |
+
+**Response headers**
+
+```
+Content-Type: text/event-stream; charset=utf-8
+Cache-Control: no-cache
+Connection: keep-alive
+X-Accel-Buffering: no
+```
+
+**Wire format**
+
+Events are delivered in the standard SSE text format:
+
+```
+event: application_created
+data: {"orgId":"stellar","issueId":42,"contributor":"GABCDEF...","createdAt":"2024-01-15T10:00:00.000Z"}
+
+```
+
+Keepalive comments are sent every 25 seconds to prevent reverse-proxy idle disconnects:
+
+```
+: heartbeat
+
+```
+
+**Event types**
+
+| Event type             | Description |
+|------------------------|-------------|
+| `application_created`  | A contributor applied for an issue. |
+| `issue_assigned`       | A maintainer assigned an issue to a contributor. |
+| `assignment_completed` | An assignment was marked complete. |
+| `assignment_revoked`   | An assignment was revoked by a maintainer. |
+| `keepalive`            | Periodic heartbeat — no data payload. |
+
+**Connection limits**
+
+A maximum of **5 concurrent SSE connections per IP address** is enforced. Connections beyond this limit receive an `error` event with `{"error":"Too many concurrent SSE connections from this IP"}` and the stream is closed.
+
+**Example — JavaScript EventSource**
+
+```js
+const stream = new EventSource(
+  "/api/events/stream?orgId=stellar&contributor=GABCDEF..."
+);
+
+stream.addEventListener("application_created", (e) => {
+  const payload = JSON.parse(e.data);
+  console.log("New application:", payload);
+});
+
+stream.addEventListener("error", () => {
+  console.warn("SSE connection lost — EventSource will reconnect automatically");
+});
+```
+
+**Example — curl**
+
+```bash
+curl -N "https://api.example.com/api/events/stream?orgId=stellar"
+```
+
+---
+
+
 ## Contract ID placeholder
 
 All CLI examples below use `<CONTRACT_ID>` as a placeholder for the deployed contract address (e.g. `CCHKV2NFHBZE3WX5DMPCDJXE6YSWCUHLHAVD3BPQ`). Replace it with your actual contract ID for testnet or mainnet.
@@ -496,6 +589,36 @@ stellar contract invoke \
 
 ---
 
+### `get_org_assignment_limit`
+
+**Type:** Read-only · No authentication required
+
+**Description**
+
+Returns the effective maximum number of active assignments a contributor may hold within the specified organization. The current contract applies the same limit to every organization (`ORG_ASSIGNMENT_LIMIT = 4`); changing the global pending-application cap does not change this assignment limit.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `org_id` | `Symbol` | Organization whose assignment limit is queried. |
+
+**Return value**
+
+`u32` — currently `4`. Assignment enforcement uses the same contract helper as this query.
+
+**Stellar CLI example**
+
+```bash
+stellar contract invoke \
+  --id <CONTRACT_ID> \
+  --network testnet \
+  -- get_org_assignment_limit \
+  --org_id rust_foundation
+```
+
+---
+
 ### `has_applied`
 
 **Type:** Read-only · No authentication required
@@ -576,17 +699,60 @@ stellar contract invoke \
 
 The WorkloadGovernor backend exposes a REST API for querying issues, contributor state, and building Soroban transactions. The API is mounted at the root of the deployed service.
 
+### Table of Contents & Navigation Index
+
+- **Health:** [`GET /health`](#get-health)
+- **Organizations:** [`GET /orgs`](#get-orgs), [`GET /orgs/{orgId}/cap`](#get-orgsorgidcap), [`PUT /orgs/{orgId}/cap`](#put-orgsorgidcap), [`GET /orgs/{orgId}/issues`](#get-orgsorgidissues), [`POST /orgs/{orgId}/issues`](#post-orgsorgidissues), [`GET /orgs/{orgId}/applications`](#get-orgsorgidapplications), [`POST /orgs/{orgId}/issues/{issueId}/apply`](#post-orgsorgidissuesissueidapply), [`DELETE /orgs/{orgId}/issues/{issueId}/apply`](#delete-orgsorgidissuesissueidapply), [`GET /orgs/{orgId}/assignments`](#get-orgsorgidassignments), [`GET /orgs/{orgId}/events`](#get-orgsorgidevents), [`GET /orgs/:org_id/stats`](#get-orgsorg_idstats)
+- **Contributors:** [`GET /api/contributors`](#get-apicontributors), [`GET /api/contributors/:address`](#get-apicontributorsaddress), [`GET /api/contributors/:address/applications`](#get-apicontributorsaddressapplications), [`GET /api/contributors/:address/assignments`](#get-apicontributorsaddressassignments), [`GET /contributors/{address}/stats`](#get-contributorsaddressstats), [`GET /contributors/{address}/summary`](#get-contributorsaddresssummary)
+- **Issues:** [`GET /api/issues`](#get-apiissues)
+- **Transactions & Verification:** [`POST /verify-xdr`](#post-verify-xdr), [`POST /api/transactions/apply`](#post-apitransactionsapply), [`POST /api/transactions/withdraw`](#post-apitransactionswithdraw), [`POST /api/transactions/assign`](#post-apitransactionsassign), [`POST /api/transactions/complete`](#post-apitransactionscomplete), [`POST /api/transactions/revoke`](#post-apitransactionsrevoke)
+- **Events & Leaderboard:** [`GET /api/events`](#get-apievents), [`GET /api/v1/leaderboard`](#get-apiv1leaderboard)
+- **Admin & Audit:** [`GET /audit`](#get-audit), [`GET /admin/consistency`](#get-adminconsistency), [`POST /admin/consistency/remediate`](#post-adminconsistencyremediate), [`POST /api/admin/maintainers`](#post-apiadminmaintainers), [`GET /api/v1/audit/logs`](#get-apiv1auditlogs)
+
 ### Authentication
 
-Most read endpoints are unauthenticated. Admin endpoints require the `x-admin-token` header:
+`src/app.ts` mounts routers at these prefixes. Router-local paths are appended
+to the mount prefix; the table shows the complete path clients call. OpenAPI
+coverage is incomplete in the current `openapi.yaml`, so the final column
+identifies route/documentation drift rather than implying an absent operation
+is part of the specification.
 
-```
-x-admin-token: <ADMIN_TOKEN>
-```
+| Router mount | Complete path examples | Authentication | OpenAPI status |
+|---|---|---|---|
+| `/health` | `GET /health` | Anonymous | [`getHealth`](../openapi.yaml#L16) documents `/health`. |
+| `/api/issues` | `GET /api/issues`, `GET /api/issues/:org_id/:issue_id` | Anonymous requests use IP rate limits; optional `Authorization: Bearer <API_KEY>` selects a key tier. | [`listIssues`](../openapi.yaml#L36) covers `/api/issues`; issue detail is not represented. |
+| `/api/contributors` | `GET /api/contributors/:address/activity`, `GET /api/contributors/:address/summary`, `GET /api/contributors/contributors/:address/stats` | Anonymous or optional bearer API key, subject to route-level rules. | [`listContributors`](../openapi.yaml#L66) covers the base route. Several subpaths are not represented. |
+| `/api/v1/contributors` | Same contributor router under `/api/v1/contributors/...` | Same as `/api/contributors`. | Versioned alias is not separately represented in the current schema. The router also retains doubled `contributors/contributors/...` paths for a few handlers. |
+| `/api/admin` | `POST /api/admin/maintainers`, `POST /api/admin/caps`, `GET /api/admin/consistency`, `POST /api/admin/consistency/remediate` | These handlers use `signatureAuthMiddleware`; this is not the dead-letter `ADMIN_TOKEN` check. | [`registerMaintainer`](../openapi.yaml#L84) and consistency paths (around [line 631](../openapi.yaml#L631)) are represented; caps is absent. |
+| `/api/api-keys` | `POST /api/api-keys`, `POST /api/api-keys/:id/rotate`, `DELETE /api/api-keys/:id` | Admin token check plus the global API-key middleware; see [API key rotation](api-key-guide.md#rotating-a-key-for-a-running-integration). | Key-management operations are not fully represented. |
+| `/api/transactions` | `POST /api/transactions/apply`, `POST /api/transactions/withdraw`, `POST /api/transactions/assign`, `POST /api/transactions/complete`, `POST /api/transactions/revoke`, `POST /api/transactions/submit` | Anonymous or optional bearer API key, plus wallet signature verification on transaction submission. | [`apply`](../openapi.yaml#L136), [`withdraw`](../openapi.yaml#L156), [`assign`](../openapi.yaml#L176), [`complete`](../openapi.yaml#L196), and [`revoke`](../openapi.yaml#L216) are represented; `submit` is absent. |
+| `/api/events` | `GET /api/events`, `GET /api/events/stream` | Anonymous or optional bearer API key. | [`GET /api/events`](../openapi.yaml#L236) is documented; the live stream route is absent. |
+| `/api/verify-xdr` | `POST /api/verify-xdr` | Anonymous or optional bearer API key; request size and rate limits apply. | The source mounts this path, but OpenAPI documents only the `/verify-xdr` alias. |
+| `/verify-xdr` | `POST /verify-xdr` | Same as `/api/verify-xdr`. | [`postVerifyXdr`](../openapi.yaml#L651) documents this alias. |
+| `/api/v1/leaderboard` | `GET /api/v1/leaderboard` | Anonymous or optional bearer API key. | [`GET /api/v1/leaderboard`](../openapi.yaml#L301) is documented. |
+| `/api/v1/audit` | `GET /api/v1/audit/logs` | Anonymous or optional bearer API key unless a route adds a stricter check. | [`GET /api/v1/audit/logs`](../openapi.yaml#L354) is documented. |
+| `/api/admin/webhooks` | `GET /api/admin/webhooks/dlq`, `POST /api/admin/webhooks/dlq/:id/replay` | `Authorization: Bearer <ADMIN_TOKEN>`; this router is mounted before generic API-key middleware. | Not fully represented in the current schema. |
+| `/webhooks` | `POST /webhooks/github`, `POST /webhooks/org`, `DELETE /webhooks/org/:id`, `GET /webhooks/org/:webhookId/deliveries` | GitHub delivery uses its signature; organization webhook-management routes apply their own authorization. | Compare the mounted webhook paths with `openapi.yaml`. |
+| `/` | Organization routes such as `GET /orgs` and `/orgs/:orgId/applications` | Anonymous reads; protected mutations apply their route-specific admin check. | [`GET /orgs`](../openapi.yaml#L425) and [`GET /orgs/{orgId}/applications`](../openapi.yaml#L501) are documented. |
 
-The token value must match the `ADMIN_TOKEN` environment variable on the server. Missing or incorrect tokens receive `401 Unauthorized`.
+The `/api/v1/contributors` and `/verify-xdr` paths are aliases in the current
+application. The source mounts `POST /api/verify-xdr` and `POST /verify-xdr`;
+the route comment still says `/api/v1/verify-xdr`, while OpenAPI documents only
+`/verify-xdr`. Update the schema, comment, or route only as a deliberate
+compatibility change. The `Authorization` bearer
+header is used for database API keys. A missing bearer key is allowed on
+routes that do not add stricter authentication and receives the anonymous
+rate limit; an invalid supplied bearer key returns `401`.
 
-For guidance on generating, storing, rotating, and revoking the admin token, see [docs/api-key-guide.md](api-key-guide.md).
+### Authentication
+
+Most read endpoints permit anonymous access. The generic API-key middleware
+accepts a database API key in the `Authorization: Bearer <API_KEY>` header for
+tiered rate limits. Admin routes perform additional route-specific checks.
+The dead-letter routes require `Authorization: Bearer <ADMIN_TOKEN>`.
+
+For API-key creation, rotation, and revocation details, see the
+[API key guide](api-key-guide.md).
 
 ---
 
@@ -680,6 +846,7 @@ List open issues for an org.
 |---|---|---|---|
 | `limit` | integer | `20` | Page size, `1`–`100` |
 | `offset` | integer | `0` | Number of records to skip |
+| `cursor` | string | — | Base64-encoded cursor (`<ledger>:<id>`) for cursor-based pagination |
 
 **Response `200`**
 ```json
@@ -696,7 +863,28 @@ List open issues for an org.
 ]
 ```
 
-**Errors:** `401`, `404`, `500`
+**Errors:** `400` (invalid cursor), `401`, `404`, `500`
+
+**Example: cURL**
+
+```bash
+curl -X GET "https://api.workload-governor.org/orgs/stellar/issues?limit=20&cursor=MTAwMDE6NDI=" \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Accept: application/json"
+```
+
+**Example: JavaScript / TypeScript (`fetch`)**
+
+```typescript
+const response = await fetch("https://api.workload-governor.org/orgs/stellar/issues?limit=20", {
+  method: "GET",
+  headers: {
+    "Authorization": `Bearer ${token}`,
+    "Accept": "application/json",
+  },
+});
+const issues = await response.json();
+```
 
 ---
 
@@ -724,6 +912,7 @@ List pending applications for an org, aggregated from on-chain state via Soroban
 |---|---|---|---|
 | `page` | integer | `1` | 1-based page number |
 | `limit` | integer | `20` | Results per page, max `50` |
+| `cursor` | string | — | Base64-encoded cursor (`<ledger>:<id>`) for cursor-based pagination |
 
 **Response `200`**
 ```json
@@ -742,7 +931,28 @@ List pending applications for an org, aggregated from on-chain state via Soroban
 }
 ```
 
-**Errors:** `401`, `404`, `500`
+**Errors:** `400` (invalid cursor), `401`, `404`, `500`
+
+**Example: cURL**
+
+```bash
+curl -X GET "https://api.workload-governor.org/orgs/stellar/applications?page=1&limit=20" \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Accept: application/json"
+```
+
+**Example: JavaScript / TypeScript (`fetch`)**
+
+```typescript
+const response = await fetch("https://api.workload-governor.org/orgs/stellar/applications?page=1&limit=20", {
+  method: "GET",
+  headers: {
+    "Authorization": `Bearer ${token}`,
+    "Accept": "application/json",
+  },
+});
+const applications = await response.json();
+```
 
 ---
 
@@ -798,6 +1008,7 @@ List active assignments for an org.
 | `contributor` | string | — | Filter by contributor address |
 | `limit` | integer | `20` | Page size, `1`–`100` |
 | `offset` | integer | `0` | Number of records to skip |
+| `cursor` | string | — | Base64-encoded cursor (`<ledger>:<id>`) for cursor-based pagination |
 
 **Response `200`**
 ```json
@@ -812,7 +1023,28 @@ List active assignments for an org.
 ]
 ```
 
-**Errors:** `401`, `404`, `500`
+**Errors:** `400` (invalid cursor), `401`, `404`, `500`
+
+**Example: cURL**
+
+```bash
+curl -X GET "https://api.workload-governor.org/orgs/stellar/assignments?limit=20" \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Accept: application/json"
+```
+
+**Example: JavaScript / TypeScript (`fetch`)**
+
+```typescript
+const response = await fetch("https://api.workload-governor.org/orgs/stellar/assignments?limit=20", {
+  method: "GET",
+  headers: {
+    "Authorization": `Bearer ${token}`,
+    "Accept": "application/json",
+  },
+});
+const assignments = await response.json();
+```
 
 ---
 
@@ -862,8 +1094,9 @@ List contract events with pagination and filtering across all organizations.
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
 | `start_date` | string (ISO-8601) | — | Filter events after this timestamp |
 | `end_date` | string (ISO-8601) | — | Filter events before this timestamp |
-| `limit` | integer | `50` | Maximum number of events to return (`1`–`1000`) |
-| `offset` | integer | `0` | Number of events to skip |
+| `page` | integer | `1` | 1-based page number; positive safe integer. Cannot be combined with `cursor`. |
+| `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque continuation cursor returned in `pagination.next_cursor`; bound to the active filters. Omit `page` when continuing. |
 
 **Response `200`**
 ```json
@@ -882,14 +1115,90 @@ List contract events with pagination and filtering across all organizations.
   ],
   "pagination": {
     "total": 1,
-    "limit": 50,
+    "page": 1,
+    "limit": 20,
     "offset": 0,
+    "total_pages": 1,
+    "next_cursor": null,
     "has_more": false
   }
 }
 ```
 
-**Errors:** `500`
+Malformed, repeated, fractional, suffixed, unsafe, or out-of-range `page` and `limit` values return `400` before the database is queried. The first page response can include `pagination.next_cursor`; pass it as `cursor` to fetch the next page without offset shifting when newer events arrive. Cursors are bound to `org_id`, `contributor`, `event_type`, `start_date`, and `end_date`; changing those filters, combining `cursor` with `page`, or supplying a malformed cursor returns `400`. **Other errors:** `500`.
+
+---
+
+#### `GET /api/events/stream` — live server-sent events
+
+The live endpoint sends named SSE events for `cap_updated`, `assignment_created`, and `application_created`. The event name comes from the producer; the `data:` value is JSON encoded from that event’s payload. Payload fields depend on the producer, so clients should validate fields before using them. The server sends an initial `connected` comment and a `heartbeat` comment every 15 seconds. SSE comments keep the connection active but do not dispatch browser events.
+
+Example frame (values are illustrative and sanitized):
+
+```text
+event: application_created
+data: {"org_id":"example-org","issue_id":"123","contributor":"G…"}
+
+```
+
+Browser clients can use `EventSource`; close it during teardown. The browser reconnects after a dropped connection, but this endpoint does not emit event IDs or support `Last-Event-ID`, so reconnecting does not replay missed messages.
+
+```ts
+const stream = new EventSource(`${apiBase}/api/events/stream`);
+const onApplication = (event: Event) => {
+  const payload = JSON.parse((event as MessageEvent<string>).data);
+  refreshApplicationState(payload);
+};
+
+stream.addEventListener('application_created', onApplication);
+
+// Call during component teardown or when the consumer is no longer needed.
+function closeStream() {
+  stream.removeEventListener('application_created', onApplication);
+  stream.close();
+}
+```
+
+To recover after a disconnect, query the persisted event list at `GET /api/events?page=1&limit=100` (optionally filter with `org_id`, `contributor`, `event_type`, `start_date`, or `end_date`) and refresh the affected application or assignment from its normal read endpoint. The list is paginated newest-first; walk pages as needed and reconcile against current resource state because the live stream has no cursor or replay guarantee. A clean checkout needs the API service and its configured database running to use the history endpoint.
+
+The contributor-specific stream is mounted at `GET /api/v1/contributors/{address}/events/stream` (also available under `/api/contributors/{address}/events/stream`). It has the same heartbeat, teardown, and replay limitations.
+
+---
+
+#### `GET /api/events/counts/by-ledger`
+
+Return event counts for a bounded sequence of inclusive ledger buckets. Empty intervals are included with an event count of zero. Each bucket begins at `start_ledger + n × bucket_width`; its end is the next bucket boundary minus one, capped at `end_ledger`.
+
+**Query parameters**
+
+| Parameter | Required | Description |
+|---|---|---|
+| `start_ledger` | yes | First ledger, inclusive; integer from 1 to 2,147,483,647. |
+| `end_ledger` | yes | Final ledger, inclusive; must be at least `start_ledger`. |
+| `bucket_width` | yes | Positive integer number of ledgers per bucket. |
+| `org_id` | no | Restrict counts to one organization. |
+| `contributor` | no | Restrict counts to one contributor address. |
+| `event_type` | no | Restrict counts to one event type. |
+
+The range may produce at most 1,000 buckets; larger requests return `400` before querying the database.
+
+**Response `200`**
+
+```json
+{
+  "start_ledger": 1,
+  "end_ledger": 10,
+  "bucket_width": 3,
+  "buckets": [
+    { "start_ledger": 1, "end_ledger": 3, "event_count": 3 },
+    { "start_ledger": 4, "end_ledger": 6, "event_count": 0 },
+    { "start_ledger": 7, "end_ledger": 9, "event_count": 0 },
+    { "start_ledger": 10, "end_ledger": 10, "event_count": 1 }
+  ]
+}
+```
+
+Invalid, repeated, or missing range parameters return `400`; database failures return `500`.
 
 ---
 
@@ -911,6 +1220,12 @@ Return global counters for a contributor.
 ```
 
 `global_application_count` is always in the range `0`–`15` (the global cap).
+
+The live event stream also sends a `server_shutdown` event with
+`{"reconnect":true}`, a bounded SSE `retry` interval, and then closes during
+graceful shutdown. New stream requests receive `503 server_draining` and
+`Retry-After: 5`. `SHUTDOWN_TIMEOUT_MS` configures the HTTP shutdown deadline
+(1–30 seconds; default 10 seconds); remaining sockets close at that deadline.
 
 **Errors:** `401`, `404`, `500`
 
@@ -1056,7 +1371,7 @@ Each `failed` entry has the shape `{ "pair": { … }, "reason": "…" }`.
 
 #### `POST /verify-xdr`
 
-Validate a base64-encoded signed Stellar transaction envelope without submitting it. The endpoint checks that the XDR is well-formed, targets the configured contract ID, is within its `timeBounds`, and carries a signature from the contributor address in the first operation argument.
+Validate a base64-encoded signed Stellar transaction envelope without submitting it. The endpoint checks that the XDR is well-formed, targets the configured contract ID, is within its `timeBounds`, enforces the 64 KB size limit, and verifies the transaction network against the target network passphrase.
 
 **Auth:** None
 
@@ -1064,25 +1379,86 @@ Validate a base64-encoded signed Stellar transaction envelope without submitting
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `xdr` | string | Yes | Base64-encoded signed transaction envelope |
+| `xdr` | string | Yes | Base64-encoded signed transaction envelope (max 64 KB) |
+| `network` | string | No | Target network (`testnet` or `mainnet`; default: `testnet`) |
 
 **Response `200` — valid**
 ```json
 {
-  "ok": true,
-  "signerAddress": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-  "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  "valid": true,
+  "hash": "3b1a8d0f8c2e6b7a9f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a",
+  "fee": "100",
+  "source": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+  "sequence": "12345678",
+  "operationCount": 1,
+  "operations": [
+    { "type": "invokeHostFunction", "source": null }
+  ],
+  "network": "testnet"
 }
 ```
 
-**Response `200` — invalid**
+**Response `200` — fee bump transaction**
 ```json
-{ "ok": false, "reason": "TRANSACTION_EXPIRED", "detail": "maxTime 1718000000 is in the past" }
+{
+  "valid": true,
+  "hash": "9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b",
+  "fee": "200",
+  "source": "GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX",
+  "type": "fee_bump",
+  "network": "testnet"
+}
 ```
 
-`reason` is one of `MISSING_SIGNATURE`, `SIGNER_MISMATCH`, `TRANSACTION_EXPIRED`, `TRANSACTION_NOT_YET_VALID`, `WRONG_CONTRACT`, `MALFORMED_XDR`, `MISSING_CONTRIBUTOR_ARG`.
+**Errors**
 
-**Errors:** `400`, `429`, `500`
+| Status | Error Code | Description |
+|---|---|---|
+| `400` | `invalid_xdr` | Provided XDR is malformed or invalid base64 |
+| `400` | `network_mismatch` | Transaction network passphrase does not match requested network |
+| `413` | `payload_too_large` | XDR envelope exceeds maximum allowed size of 64 KB (65,536 bytes) |
+| `429` | `rate_limited` | Rate limit exceeded (10 requests per minute per IP) |
+| `500` | `internal_server_error` | Internal server or verification error |
+
+**Example: cURL**
+
+```bash
+curl -X POST "https://api.workload-governor.org/api/verify-xdr" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{
+    "xdr": "AAAAAgAAAAAB2KM2AAAAAGAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN...",
+    "network": "testnet"
+  }'
+```
+
+**Example: JavaScript / TypeScript (`fetch`)**
+
+```typescript
+const response = await fetch("https://api.workload-governor.org/api/verify-xdr", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+  },
+  body: JSON.stringify({
+    xdr: base64XdrEnvelope,
+    network: "testnet",
+  }),
+});
+
+if (response.status === 413) {
+  throw new Error("Transaction XDR exceeds 64 KB limit");
+} else if (response.status === 400) {
+  const err = await response.json();
+  throw new Error(`Invalid XDR: ${err.message}`);
+} else if (!response.ok) {
+  throw new Error(`Verification request failed: ${response.status}`);
+}
+
+const result = await response.json();
+console.log(`Transaction valid=${result.valid}, hash=${result.hash}, fee=${result.fee}`);
+```
 
 ---
 
@@ -1119,9 +1495,107 @@ GET /api/issues?org_id=rust_foundation&status=open
 ]
 ```
 
+#### `POST /api/issues/:org_id/bulk-lookup`
+
+Resolve up to 100 issue IDs within one organisation using one bounded lookup.
+The request must contain between 1 and 100 positive integer IDs. Duplicate IDs
+are retained in the response in their original positions; unknown IDs are
+returned explicitly with `issue: null`. A list larger than 100 is rejected with
+`400` before any database query is made.
+
+**Auth:** None
+
+**Example request**
+```json
+POST /api/issues/stellar-org/bulk-lookup
+{ "issue_ids": [12, 19, 12, 999999] }
+```
+
+**Response `200`**
+```json
+{
+  "org_id": "stellar-org",
+  "results": [
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 19, "issue": { "id": 19, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 12, "issue": { "id": 12, "org_id": "stellar-org", "title": "...", "status": "open", "created_at": "..." } },
+    { "id": 999999, "issue": null }
+  ]
+}
+```
+
+**Errors:** `400` for invalid or oversized ID lists; `500` for lookup failures.
+
 ---
 
 ### Contributors
+
+#### `GET /api/contributors/:address`
+
+Query a contributor's current application workload, completed tasks, active organizations, and remaining quota. This endpoint provides frontend developers and third-party dashboards with a consolidated profile payload to inspect workload gauges, active assignments, and global application limits.
+
+**Auth:** None
+
+**Path parameters**
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `address` | string | Yes | Stellar G-address of the contributor (e.g. `GB7B5432...`) |
+
+**Response `200`**
+```json
+{
+  "address": "GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX",
+  "globalPendingApplications": 7,
+  "globalCap": 15,
+  "remainingQuota": 8,
+  "activeAssignmentsCount": 2,
+  "organizations": [
+    { "orgId": "stellar", "activeAssignments": 1, "orgCap": 4 }
+  ],
+  "completedAssignmentsTotal": 14
+}
+```
+
+**Errors**
+
+| Status | Code | Description |
+|---|---|---|
+| `400` | `INVALID_ADDRESS` | Invalid Stellar address format |
+| `404` | `NOT_FOUND` | Contributor not found or has no recorded activity |
+| `500` | `INTERNAL_SERVER_ERROR` | Internal server or database error |
+
+**Example: cURL**
+
+```bash
+curl -X GET "https://api.workload-governor.org/api/contributors/GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX" \
+  -H "Accept: application/json"
+```
+
+**Example: JavaScript / TypeScript (`fetch`)**
+
+```typescript
+const address = "GB7B5432ABCD1234EFGH5678IJKL9012MNOP3456QRST7890UVWX";
+const response = await fetch(`https://api.workload-governor.org/api/contributors/${encodeURIComponent(address)}`, {
+  method: "GET",
+  headers: {
+    "Accept": "application/json",
+  },
+});
+
+if (response.status === 400) {
+  throw new Error("Invalid Stellar address provided");
+} else if (response.status === 404) {
+  throw new Error("Contributor not found");
+} else if (!response.ok) {
+  throw new Error(`Failed to fetch contributor profile: ${response.status}`);
+}
+
+const profile = await response.json();
+console.log(`Contributor ${profile.address} has ${profile.globalPendingApplications}/${profile.globalCap} applications`);
+```
+
+---
 
 #### `GET /api/contributors/:address/applications`
 
@@ -1159,6 +1633,16 @@ GET /api/contributors/GBFZB4ALICEXK2QRSUVWXY3ZCDEJHI4JKLMNO5PQRST6UVWXYTEST/appl
 #### `GET /api/contributors/:address/assignments`
 
 List all active assignments for a contributor.
+
+An optional `org_id` scopes the result to one organization. Organization IDs
+must contain 1–100 ASCII letters, digits, underscores, or hyphens and begin
+with a letter or digit. Invalid values return `400 invalid_org_id`. Requests
+without pagination parameters retain the array response. Supplying `page` or
+`limit` returns `{ items, page, limit, total, total_pages, has_more }`; the
+organization filter is applied to both `items` and `total`. `page` defaults to
+`1`; `limit` defaults to `20` and is capped at `100`.
+
+Example: `GET /api/contributors/{address}/assignments?org_id=org_stellar_001&page=1&limit=20`
 
 **Auth:** None
 
@@ -1470,8 +1954,9 @@ List contract events with pagination and filtering.
 |---|---|---|---|
 | `org_id` | string | — | Filter by organization ID |
 | `event_type` | string | — | Filter by event type (`applied`, `withdrawn`, `assigned`, `completed`, `revoked`) |
-| `limit` | integer | `50` | Maximum entries to return |
-| `offset` | integer | `0` | Number of entries to skip |
+| `page` | integer | `1` | 1-based page number; cannot be combined with `cursor` |
+| `limit` | integer | `20` | Page size from `1` to `100` |
+| `cursor` | string | — | Opaque cursor tied to active filters |
 
 **Response `200`**
 ```json
@@ -1481,6 +1966,7 @@ List contract events with pagination and filtering.
     "total": 0,
     "limit": 50,
     "offset": 0,
+    "next_cursor": null,
     "has_more": false
   }
 }
@@ -1492,32 +1978,35 @@ List contract events with pagination and filtering.
 
 #### `GET /api/v1/leaderboard`
 
-Contributor leaderboard ranked by completed assignments.
-
-**Query parameters**
+Returns contributors and organizations ranked by completed assignments.
+For community dashboards, use `org_id` to scope results to one organization.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `timeframe` | string | `all` | Time window for ranking (`week`, `month`, `all`) |
-| `limit` | integer | `20` | Number of contributors to return (`1`–`100`) |
-| `offset` | integer | `0` | Number of contributors to skip |
+| `timeframe` | string | `all` | Time window (`week`, `month`, `all`) |
+| `limit` | integer | `20` | Maximum number of rows (`1`–`100`) |
+| `org_id` | string | — | Optional organization filter |
 
 **Response `200`**
+
 ```json
 {
   "leaderboard": [
     {
-      "rank": 1,
       "contributor": "GA5W63S2GBKDV2GX2C5JJWDYYUO2WKZDPO7BAHNREUINNOAJCSOAK5EM",
-      "completed_assignments": 42,
-      "active_assignments": 2,
-      "total_applications": 50,
-      "organizations_count": 3
+      "org_id": "stellar-core",
+      "completed_count": "42"
     }
   ],
   "timeframe": "all",
-  "total": 1
+  "limit": 20
 }
+```
+
+`completed_count` is returned as a decimal string from PostgreSQL.
+
+```bash
+curl "${API_BASE_URL%/}/api/v1/leaderboard?timeframe=month&limit=10"
 ```
 
 **Errors:** `500`
@@ -1528,45 +2017,87 @@ Contributor leaderboard ranked by completed assignments.
 
 #### `GET /api/v1/audit/logs`
 
-Retrieve paginated audit log entries tracking administrative and security events.
+Query tamper-evident governance and compliance audit log entries. Each audit log record is part of a cryptographically linked SHA-256 hash chain providing non-repudiation for SOC 2 and institutional audits.
 
-**Auth:** Bearer token
+> [!IMPORTANT]
+> **Authentication Required:** This endpoint requires administrative privileges. Requesters must provide `Authorization: Bearer <ADMIN_KEY>` or valid Ed25519 admin signature headers (`X-Admin-Address`, `X-Admin-Signature`, `X-Admin-Timestamp`). Unauthenticated or invalid requests will be rejected with HTTP 401 or 403.
+
+**Auth:** Bearer token (`Authorization: Bearer <ADMIN_KEY>`)
 
 **Query parameters**
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `event_type` | string | — | Filter by event type (`cap_update`, `maintainer_register`, `api_key_created`, `api_key_revoked`) |
-| `actor` | string | — | Filter by admin address or actor |
+| `event_type` / `action` | string | — | Filter by audit event type (`cap_update`, `maintainer_register`, `api_key_created`, `api_key_revoked`) |
+| `actor` | string | — | Filter by admin address or actor public key (Stellar G-address) |
+| `startDate` | string | — | ISO-8601 timestamp filter for log entry creation lower bound |
+| `endDate` | string | — | ISO-8601 timestamp filter for log entry creation upper bound |
 | `limit` | integer | `50` | Maximum entries to return (`1`–`500`) |
-| `offset` | integer | `0` | Number of entries to skip |
+| `offset` | integer | `0` | Number of entries to skip for pagination |
+
+#### Cryptographic Hash Chain Structure
+
+Every audit log entry contains hash chain fields to ensure integrity and prevent silent retroactive alteration:
+
+- **`prev_hash`** (string): SHA-256 hash of the immediately preceding audit log record (the initial entry links to `GENESIS_HASH`).
+- **`entry_hash`** (string): SHA-256 digest calculated over `${prev_hash}|${event_type}|${actor}|${resource}|${previous_value}|${new_value}|${created_at}`.
+- **`signature`** (string, optional): Ed25519 digital signature proving cryptographic authority of the action.
+
+**cURL Example**
+```bash
+curl -X GET "https://api.workloadgovernor.org/api/v1/audit/logs?event_type=cap_update&limit=20" \
+  -H "Authorization: Bearer s3cr3t-adm1n-k3y" \
+  -H "Accept: application/json"
+```
+
+**JavaScript Fetch Example**
+```javascript
+const response = await fetch("https://api.workloadgovernor.org/api/v1/audit/logs?limit=25", {
+  headers: {
+    "Authorization": "Bearer " + process.env.ADMIN_API_KEY,
+    "Accept": "application/json"
+  }
+});
+const data = await response.json();
+console.log(`Retrieved ${data.logs.length} audit logs. Total: ${data.pagination.total}`);
+```
 
 **Response `200`**
 ```json
 {
   "logs": [
     {
-      "id": 1,
+      "id": 42,
       "event_type": "cap_update",
       "actor": "GDXYZ4RSAQE6SLNHXPK4KFHDPKQJKZWQIAMHUVBDKN7MNP3U2XVTEST",
-      "ip_address": "127.0.0.1",
+      "ip_address": "192.168.1.10",
       "resource": "global_cap",
       "previous_value": 15,
       "new_value": 20,
-      "metadata": {},
-      "created_at": "2026-10-19T12:00:00Z"
+      "metadata": {
+        "reason": "Quarterly governance capacity expansion",
+        "proposalId": "PROP-2026-04"
+      },
+      "created_at": "2026-11-20T14:32:00.000Z",
+      "prev_hash": "a1b2c3d4e5f67890abcdef1234567890abcdef1234567890abcdef1234567890",
+      "entry_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "3045022100e4b8..."
     }
   ],
   "pagination": {
     "total": 1,
-    "limit": 50,
+    "limit": 20,
     "offset": 0,
-    "has_more": false
+    "hasMore": false
   }
 }
 ```
 
-**Errors:** `401`, `500`
+**Errors:**
+- `400 Bad Request`: Invalid query parameters or date formats.
+- `401 Unauthorized`: Missing or malformed `Authorization` header.
+- `403 Forbidden`: Provided credentials do not possess administrative audit rights.
+- `500 Internal Server Error`: Database failure or hash verification fault.
 
 ---
 

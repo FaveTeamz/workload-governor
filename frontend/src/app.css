@@ -4,17 +4,6 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --color-bg: #0f1117;
-  --color-surface: #1c1f2b;
-  --color-border: #2e3347;
-  --color-primary: #6c8eff;
-  --color-primary-dark: #4a6de0;
-  --color-complete: #22c55e;
-  --color-revoke: #dc2626;   /* AA-compliant: #dc2626 on dark bg = 5.4:1 (was #ef4444 = 4.3:1 ❌) */
-  --color-text: #e2e8f0;
-  --color-muted: #a8b5c8;   /* raised from #94a3b8: 4.4:1 ❌ on surface → 5.6:1 ✅ */
-  --color-focus: #facc15;
-  --radius: 6px;
   font-family: system-ui, sans-serif;
   color: var(--color-text);
   background: var(--color-bg);
@@ -169,29 +158,32 @@ a, button, input, select, textarea {
    NavBar drawer — mobile slide-in from left (issue #555)
    ============================================================ */
 
-/* Drawer: always in the DOM, offscreen by default */
-.navbar__drawer {
-  position: fixed;
-  left: 0;
-  top: 0;
-  height: 100vh;
-  width: 280px;
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-border);
-  z-index: 200;
-  transform: translateX(-100%);
-  transition: transform 0.3s ease, visibility 0.3s ease;
-  visibility: hidden;
-  display: none; /* hidden on desktop; shown via media query below */
-  flex-direction: column;
-  padding: 24px 16px;
-  gap: 12px;
-  overflow-y: auto;
-}
+/* Drawer on mobile: offscreen by default, slide in when open */
+@media (max-width: 767px) {
+  .navbar__drawer {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    width: 280px;
+    background: var(--color-surface);
+    border-right: 1px solid var(--color-border);
+    z-index: 1200;
+    transform: translateX(-100%);
+    transition: transform 0.3s ease, visibility 0.3s ease;
+    visibility: hidden;
+    display: none;
+    flex-direction: column;
+    padding: 24px 16px;
+    gap: 12px;
+    overflow-y: auto;
+  }
 
-.navbar__drawer--open {
-  transform: translateX(0);
-  visibility: visible;
+  .navbar__drawer--open {
+    transform: translateX(0);
+    visibility: visible;
+    display: flex !important;
+  }
 }
 
 /* Backdrop behind the drawer */
@@ -199,7 +191,7 @@ a, button, input, select, textarea {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
-  z-index: 199;
+  z-index: 1150;
   display: none; /* hidden on desktop; shown via media query below */
 }
 
@@ -207,8 +199,9 @@ a, button, input, select, textarea {
   /* Show hamburger on mobile */
   .navbar__hamburger { display: flex; }
 
-  /* Hide the inline desktop menu on mobile */
-  .navbar__menu { display: none !important; }
+  /* Hide the inline desktop menu on mobile when closed */
+  .navbar__menu:not(.navbar__menu--open) { display: none !important; }
+  .navbar__menu--open { display: flex !important; z-index: 1200; }
 
   /* Show drawer and backdrop on mobile */
   .navbar__drawer { display: flex; }
@@ -296,15 +289,15 @@ a, button, input, select, textarea {
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 /* btn-sm keeps compact visual padding but padding + min-height = 44px */
 .btn-sm { padding: 0 12px; font-size: 0.8125rem; min-height: 44px; }
-.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-primary { background: var(--color-primary); color: var(--color-text-on-fill); }
 .btn-primary:hover:not(:disabled) { background: var(--color-primary-dark); }
 .btn-secondary { background: transparent; color: var(--color-primary); border: 1.5px solid var(--color-primary); }
-.btn-secondary:hover:not(:disabled) { background: var(--color-primary); color: #fff; }
+.btn-secondary:hover:not(:disabled) { background: var(--color-primary); color: var(--color-text-on-fill); }
 .btn-ghost { background: transparent; color: var(--color-muted); }
 .btn-ghost:hover:not(:disabled) { color: var(--color-text); }
-.btn-complete { background: var(--color-complete); color: #fff; }
+.btn-complete { background: var(--color-complete); color: var(--color-text-on-fill); }
 .btn-complete:hover:not(:disabled) { opacity: .85; }
-.btn-revoke { background: var(--color-revoke); color: #fff; }
+.btn-revoke { background: var(--color-revoke); color: var(--color-text-on-fill); }
 .btn-revoke:hover:not(:disabled) { opacity: .85; }
 .get-started { margin-left: auto; }
 
@@ -979,6 +972,58 @@ a, button, input, select, textarea {
   margin-bottom: -8px;
 }
 
+/* Resumable step overview (#1538). Completed steps stay reviewable while
+   future steps expose their prerequisite instead of appearing unavailable. */
+.onboarding-dialog {
+  width: min(620px, 92vw);
+  max-height: min(88vh, 760px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 8px;
+}
+
+.onboarding-steps li { min-width: 0; }
+
+.onboarding-step-link {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  padding: 8px;
+  color: var(--color-text);
+  text-align: left;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.onboarding-step-link:not(:disabled) { cursor: pointer; }
+.onboarding-step-link:disabled { opacity: .72; cursor: not-allowed; }
+.onboarding-step-link.active { border-color: var(--color-primary); }
+.onboarding-step-link.done .step-dot { background: var(--color-complete); }
+.onboarding-step-name { min-width: 0; overflow-wrap: anywhere; }
+.onboarding-step-state { color: var(--color-muted); font-size: var(--text-xs); }
+.onboarding-step-prerequisite {
+  margin: 4px 8px 0 !important;
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 480px) {
+  .onboarding-dialog { padding: 28px 20px; }
+  .onboarding-steps { grid-template-columns: 1fr; }
+  .onboarding-actions > button { min-height: 44px; }
+}
+
 .onboarding-input {
   background: var(--color-bg);
   border: 1px solid var(--color-border);
@@ -1138,9 +1183,42 @@ a, button, input, select, textarea {
 }
 .toast-success { background: #166534; border: 1px solid var(--color-complete); }
 .toast-error   { background: #7f1d1d; border: 1px solid var(--color-revoke); }
+.toast-warning { background: #78350f; border: 1px solid var(--color-warning-500); }
 .toast-info    { background: #1e3a5f; border: 1px solid var(--color-primary); }
 .toast-pending { background: #1e293b; border: 1px solid var(--color-muted); }
-.toast span { flex: 1; }
+.toast-message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-repeat-count { white-space: nowrap; font-size: .8em; opacity: .9; }
+
+.withdraw-modal__context {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+}
+.modal--withdraw .modal__content {
+  width: min(560px, 92vw);
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.modal--withdraw .modal__title { overflow-wrap: anywhere; }
+.withdraw-modal__context dt {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  margin-bottom: 4px;
+}
+.withdraw-modal__context dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.withdraw-modal__context dd strong { min-width: 0; overflow-wrap: anywhere; }
+.withdraw-modal__issue-number { font-variant-numeric: tabular-nums; }
 
 /* Spinner for pending toasts */
 .toast-spinner {
@@ -1686,7 +1764,7 @@ a, button, input, select, textarea {
   font-size: var(--text-xs);
   padding: 2px 7px;
   min-width: 26px;
-  color: var(--color-primary);
+  color: var(--color-text);
   box-shadow: 0 1px 0 var(--color-border);
 }
 
@@ -1728,7 +1806,9 @@ a, button, input, select, textarea {
   gap: 12px;
   box-shadow: var(--shadow-lg);
   animation: slideIn .25s ease;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 48px));
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .shortcut-banner__text {
@@ -1864,6 +1944,8 @@ a, button, input, select, textarea {
 .eb-panel__retry { flex-shrink: 0; align-self: center; }
 
 .eb-details--panel { width: 100%; flex-basis: 100%; }
+
+/* ============================================================
    Badge — design system
    ============================================================ */
 .badge {
@@ -1992,6 +2074,12 @@ a, button, input, select, textarea {
 .table tbody tr:last-child { border-bottom: none; }
 .table tbody tr:hover { background: color-mix(in srgb, var(--color-primary) 5%, transparent); }
 .table tbody td { padding: var(--space-3, 12px) var(--space-4, 16px); }
+.table--compact thead th,
+.table--compact tbody td { padding: .35rem .6rem; }
+.md-table-density { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .5rem; color: var(--color-text); }
+.md-table-density span { margin-inline-end: .25rem; font-size: var(--text-sm, .8125rem); }
+.md-table-density button[aria-pressed="true"] { color: var(--color-primary-contrast, #fff); background: var(--color-primary); }
+.md-table-density button:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .table__empty { text-align: center; color: var(--color-muted); padding: var(--space-8, 32px) !important; }
 
 /* ============================================================
@@ -2006,7 +2094,8 @@ a, button, input, select, textarea {
 }
 .gauge__pct   { font-size: 1.1em; font-weight: 700; }
 .gauge__value { font-size: .75em; }
-.gauge__label { font-size: var(--text-xs, .75rem); color: var(--color-muted); text-align: center; }
+.gauge__label { font-size: var(--text-xs, .75rem); color: var(--color-gauge-text); text-align: center; }
+.gauge__count { color: var(--color-gauge-text); }
 
 /* ============================================================
    MaintainerPage
@@ -2281,6 +2370,13 @@ a, button, input, select, textarea {
   object-fit: cover;
 }
 .org-selector__avatar--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+}
+
+/* ============================================================
    ErrorRecovery — contract-aware error messages (closes #326)
    Uses --er-accent CSS variable injected by the component.
    ============================================================ */
@@ -2508,12 +2604,41 @@ a, button, input, select, textarea {
   flex-shrink: 0;
 }
 
+/* Org bookmarks (#1264) */
+.org-selector__group-label {
+  padding: 6px 12px 2px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.org-selector__bookmark {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  padding: 0 4px;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.org-selector__bookmark--on,
+.org-selector__bookmark:hover {
+  color: var(--color-warning, #d97706);
+}
+
 .org-selector__no-results {
   padding: 12px;
   color: var(--color-muted);
   font-size: var(--text-sm, .8125rem);
   text-align: center;
 }
+.org-selector__load-error { position: absolute; z-index: 200; top: 100%; left: 0; right: 0; padding: .75rem; border: 1px solid var(--color-error-500, #dc2626); background: var(--color-surface); color: var(--color-text); }
+.org-selector__load-error p { margin: 0 0 .5rem; color: var(--color-error-700, #b91c1c); }
 
 /* ============================================================
    AnimatedCount (#277)

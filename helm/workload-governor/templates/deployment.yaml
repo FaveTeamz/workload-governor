@@ -1,16 +1,37 @@
+{{- $progressDeadline := int .Values.deployment.progressDeadlineSeconds -}}
+{{- if lt $progressDeadline 1 -}}
+{{- fail (printf "deployment.progressDeadlineSeconds must be positive; got %d" $progressDeadline) -}}
+{{- end -}}
+{{- if .Values.startupProbe.enabled -}}
+{{- $initialDelay := int .Values.startupProbe.initialDelaySeconds -}}
+{{- $period := int .Values.startupProbe.periodSeconds -}}
+{{- $timeout := int .Values.startupProbe.timeoutSeconds -}}
+{{- $failures := int .Values.startupProbe.failureThreshold -}}
+{{- $startupBudget := add $initialDelay (mul $period $failures) -}}
+{{- if or (lt $period 1) (lt $timeout 1) (lt $failures 1) -}}
+{{- fail (printf "startupProbe periodSeconds, timeoutSeconds, and failureThreshold must be positive (period=%d, timeout=%d, failures=%d)" $period $timeout $failures) -}}
+{{- end -}}
+{{- if gt $timeout $period -}}
+{{- fail (printf "startupProbe timeoutSeconds (%d) cannot exceed periodSeconds (%d)" $timeout $period) -}}
+{{- end -}}
+{{- if gt $startupBudget $progressDeadline -}}
+{{- fail (printf "startup probe budget %ds (initialDelaySeconds=%d + periodSeconds=%d × failureThreshold=%d) exceeds deployment.progressDeadlineSeconds %ds" $startupBudget $initialDelay $period $failures $progressDeadline) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "vesting-backend.fullname" . }}
+  name: {{ include "workload-governor.fullname" . }}
   labels:
-    {{- include "vesting-backend.labels" . | nindent 4 }}
+    {{- include "workload-governor.labels" . | nindent 4 }}
 spec:
+  progressDeadlineSeconds: {{ .Values.deployment.progressDeadlineSeconds }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   selector:
     matchLabels:
-      {{- include "vesting-backend.selectorLabels" . | nindent 6 }}
+      {{- include "workload-governor.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
@@ -20,7 +41,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
-        {{- include "vesting-backend.selectorLabels" . | nindent 8 }}
+        {{- include "workload-governor.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -29,14 +50,14 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "vesting-backend.serviceAccountName" . }}
+      serviceAccountName: {{ include "workload-governor.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: {{ .Chart.Name }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
-          image: "{{ .Values.image.repository }}:{{ include "vesting-backend.imageTag" . }}"
+          image: "{{ .Values.image.repository }}:{{ include "workload-governor.imageTag" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
@@ -44,18 +65,21 @@ spec:
               protocol: TCP
           envFrom:
             - configMapRef:
-                name: {{ include "vesting-backend.fullname" . }}-config
+                name: {{ include "workload-governor.fullname" . }}-config
             {{- if .Values.externalSecrets.enabled }}
             - secretRef:
-                name: {{ include "vesting-backend.fullname" . }}-secrets
+                name: {{ include "workload-governor.fullname" . }}-secrets
+            {{- else if .Values.existingSecret }}
+            - secretRef:
+                name: {{ .Values.existingSecret | quote }}
             {{- end }}
           {{- with .Values.extraEnv }}
           env:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with .Values.startupProbe }}
+          {{- if .Values.startupProbe.enabled }}
           startupProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- omit .Values.startupProbe "enabled" | toYaml | nindent 12 }}
           {{- end }}
           livenessProbe:
             {{- toYaml .Values.livenessProbe | nindent 12 }}
@@ -74,6 +98,15 @@ spec:
           emptyDir: {}
       {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- $root := $ }}
+        {{- $releaseSelector := include "workload-governor.selectorLabels" $root | fromYaml }}
+        {{- range . }}
+        {{- $constraint := mergeOverwrite (deepCopy .) (dict "labelSelector" (dict "matchLabels" $releaseSelector)) }}
+        - {{- toYaml $constraint | nindent 10 }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

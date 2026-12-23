@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Breadcrumb } from '../components/Breadcrumb'
 import type { BreadcrumbItem } from '../components/Breadcrumb'
@@ -162,6 +162,21 @@ describe('Breadcrumb', () => {
     expect(data.itemListElement[0].position).toBe(1)
     expect(data.itemListElement[1].position).toBe(2)
     expect(data.itemListElement[2].position).toBe(3)
+  })
+
+  it('places long breadcrumb chains in a keyboard-operable overflow disclosure', () => {
+    renderBreadcrumb([
+      { label: 'Home', path: '/' },
+      { label: 'Organisation', path: '/orgs' },
+      { label: 'Projects', path: '/projects' },
+      { label: 'Current issue' },
+    ])
+    const disclosure = screen.getByText(/2 earlier/i)
+    expect(disclosure.tagName).toBe('SUMMARY')
+    expect(screen.queryByRole('link', { name: 'Organisation' })).not.toBeInTheDocument()
+    fireEvent.click(disclosure)
+    expect(screen.getByRole('link', { name: 'Organisation' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Projects' })).toBeInTheDocument()
   })
 
   it('JSON-LD items have correct name property', () => {

@@ -1,0 +1,11 @@
+image:
+  tag: "1.0.0-rc.1" # Example only. Use a published candidate tag.
+resources:
+  requests:
+    cpu: "150m"
+    memory: "192Mi"
+service:
+  type: ClusterIP
+  port: 8080
+ingress:
+  enabled: false

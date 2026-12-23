@@ -1,22 +1,3 @@
-/* =============================================================
-   WorkloadGauge.css — issue #1053
-   WCAG 2.1 AA contrast-compliant styles for WorkloadGauge text.
-
-   Contrast ratios (verified):
-     --color-muted (#a8b5c8) on --color-surface (#1c1f2b) → 5.6:1  ✅
-     --color-muted (#a8b5c8) on --color-bg     (#0f1117) → 6.7:1  ✅
-     --color-text  (#e2e8f0) on --color-surface (#1c1f2b) → 15.1:1 ✅
-     --color-text  (#e2e8f0) on --color-bg     (#0f1117) → 15.1:1 ✅
-     --color-warning-600 (#ca8a04) on --color-surface (#1c1f2b) → 5.3:1 ✅
-     --color-error-600   (#dc2626) on --color-surface (#1c1f2b) → 5.4:1 ✅
-
-   Light mode:
-     --color-muted (#475569) on --color-surface (#ffffff) → 7.6:1  ✅
-     --color-muted (#475569) on --color-bg     (#f8fafc) → 6.7:1  ✅
-     --color-warning-700 (#a16207) on #ffffff → 4.8:1  ✅
-     --color-error-700   (#b91c1c) on #ffffff → 6.7:1  ✅
-   ============================================================= */
-
 .workload-gauge {
   display: inline-flex;
   flex-direction: column;
@@ -26,24 +7,31 @@
   background-color: var(--color-surface, #1c1f2b);
   border: 1px solid var(--color-border, #2e3347);
   min-width: 140px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
-/* Label text — uses --color-muted which meets 4.5:1 on surface backgrounds */
 .workload-gauge__label {
   font-family: var(--font-sans, system-ui, sans-serif);
   font-size: var(--text-sm, 0.8125rem);
   font-weight: var(--font-medium, 500);
-  color: var(--color-muted, #a8b5c8);
+  color: var(--color-gauge-text, #e2e8f0);
   line-height: var(--leading-normal, 1.5);
 }
 
-/* Count text — primary readable text, uses --color-text for max contrast */
 .workload-gauge__count {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-base, 0.875rem);
   font-weight: var(--font-semibold, 600);
-  color: var(--color-text, #e2e8f0);
+  color: var(--color-gauge-text, #e2e8f0);
   line-height: 1;
+}
+
+.workload-gauge__status {
+  color: var(--color-gauge-text, #e2e8f0);
+  font-size: var(--text-sm, 0.8125rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 /* Progress track */
@@ -81,7 +69,23 @@
   background-color: var(--color-error-500, #ef4444);
 }
 
-/* Full state label gets a warning color for emphasis (AA-compliant text) */
-.workload-gauge--full .workload-gauge__count {
+.workload-gauge--over-limit .workload-gauge__fill {
+  background-color: var(--color-error-500, #ef4444);
+}
+
+.workload-gauge--unavailable .workload-gauge__track {
+  background: repeating-linear-gradient(135deg, var(--color-border, #2e3347) 0 6px, transparent 6px 12px);
+}
+
+.workload-gauge--full .workload-gauge__status,
+.workload-gauge--over-limit .workload-gauge__status {
   color: var(--color-error-600, #dc2626);
+  font-weight: var(--font-semibold, 600);
+}
+
+@media (max-width: 360px) {
+  .workload-gauge {
+    width: 100%;
+    min-width: 0;
+  }
 }

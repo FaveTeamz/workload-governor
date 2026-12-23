@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { randomUUID } from 'crypto';
 import { pool } from '../db';
 import redis from '../services/redis';
 import { DLQ_KEY, dispatchToWebhook, WebhookPayload } from '../services/webhook-dispatcher';
@@ -7,6 +8,7 @@ const router = Router();
 
 interface DeadLetterRow {
   id: number;
+  delivery_id: string | null;
   webhook_id: number;
   payload: WebhookPayload;
   last_error: string;
@@ -32,7 +34,7 @@ router.get('/dlq', async (req: Request, res: Response) => {
 
   try {
     const result = await pool.query<DeadLetterRow>(
-      `SELECT id, webhook_id, payload, last_error, attempts, last_status_code,
+      `SELECT id, delivery_id, webhook_id, payload, last_error, attempts, last_status_code,
               last_response_body, created_at, url
        FROM webhook_dead_letters
        ORDER BY created_at DESC
@@ -74,23 +76,46 @@ router.post('/dlq/:id/replay', async (req: Request, res: Response) => {
   }
 
   try {
-    const result = await pool.query<DeadLetterRow>(
-      `SELECT id, webhook_id, payload, url, secret
-       FROM webhook_dead_letters
+    // Atomic claim; stale claims expire after five minutes so a crashed
+    // operator request cannot permanently block recovery.
+    const claim = await pool.query<DeadLetterRow>(
+      `UPDATE webhook_dead_letters
+       SET replay_claimed_at = NOW()
        WHERE id = $1
-       LIMIT 1`,
+         AND (replay_claimed_at IS NULL OR replay_claimed_at < NOW() - INTERVAL '5 minutes')
+       RETURNING id, delivery_id, webhook_id, payload, url, secret, attempts,
+                 last_error, last_status_code, last_response_body, created_at`,
       [id],
     );
-    const deadLetter = result.rows[0];
+    const deadLetter = claim.rows[0];
     if (!deadLetter) {
-      return res.status(404).json({ error: 'dead-letter delivery not found' });
+      const exists = await pool.query('SELECT 1 FROM webhook_dead_letters WHERE id = $1', [id]);
+      if (exists.rowCount === 0) return res.status(404).json({ error: 'dead-letter delivery not found' });
+      return res.status(409).json({ error: 'dead-letter delivery is already being replayed' });
+    }
+    if (!deadLetter.url || !deadLetter.secret) {
+      await pool.query('UPDATE webhook_dead_letters SET replay_claimed_at = NULL WHERE id = $1', [id]);
+      return res.status(409).json({ error: 'dead-letter delivery cannot be replayed' });
     }
 
     const payload = typeof deadLetter.payload === 'string'
       ? JSON.parse(deadLetter.payload) as WebhookPayload
       : deadLetter.payload;
-    if (!deadLetter.url || !deadLetter.secret) {
-      return res.status(409).json({ error: 'dead-letter delivery cannot be replayed' });
+    let deliveryId = deadLetter.delivery_id;
+    if (!deliveryId) {
+      deliveryId = randomUUID();
+      await pool.query(
+        `INSERT INTO webhook_deliveries (id, webhook_id, event_key, payload, attempts, status)
+         VALUES ($1, $2, $3, $4::jsonb, $5, 'dead')
+         ON CONFLICT (webhook_id, event_key) DO NOTHING`,
+        [deliveryId, deadLetter.webhook_id, `legacy-dlq:${id}`, JSON.stringify(payload), deadLetter.attempts],
+      );
+      const linked = await pool.query<{ id: string }>(
+        `SELECT id FROM webhook_deliveries WHERE webhook_id = $1 AND event_key = $2`,
+        [deadLetter.webhook_id, `legacy-dlq:${id}`],
+      );
+      deliveryId = linked.rows[0].id;
+      await pool.query('UPDATE webhook_dead_letters SET delivery_id = $2 WHERE id = $1', [id, deliveryId]);
     }
 
     const delivered = await dispatchToWebhook(
@@ -98,14 +123,16 @@ router.post('/dlq/:id/replay', async (req: Request, res: Response) => {
       deadLetter.url,
       deadLetter.secret,
       payload,
+      { deliveryId, deadLetterId: id },
     );
     if (!delivered) {
       return res.status(502).json({ error: 'webhook replay failed; delivery remains in the dead-letter queue' });
     }
 
-    await pool.query('DELETE FROM webhook_dead_letters WHERE id = $1', [id]);
+    await pool.query('DELETE FROM webhook_dead_letters WHERE id = $1 AND replay_claimed_at IS NOT NULL', [id]);
     return res.json({ id, replayed: true });
   } catch {
+    await pool.query('UPDATE webhook_dead_letters SET replay_claimed_at = NULL WHERE id = $1', [id]).catch(() => undefined);
     return res.status(500).json({ error: 'failed to replay dead-letter delivery' });
   }
 });

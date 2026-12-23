@@ -1,4 +1,288 @@
 /**
+ * OrgIssuesPage
+ *
+ * Lists issues for an organisation and lets the user shortlist up to three
+ * of them for side-by-side comparison.
+ *
+ * Comparison rules:
+ *   - Up to MAX_COMPARISON (3) issues may be selected at once.
+ *   - Attempting a fourth selection shows an inline limit message instead of
+ *     adding the item; it does NOT replace any existing selection.
+ *   - Selections are held in component state keyed by issue id, so they
+ *     survive pagination (the page of visible rows changes but the Set of
+ *     selected ids does not).
+ *   - Switching organisation resets both the visible list and the comparison.
+ *
+ * The comparison panel renders, for each selected issue, the fields available
+ * on IssueItem: labels, status, and a direct issue link. No network calls are
+ * made — it works entirely from the data already passed as props.
+ */
+
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/** Maximum number of issues that may be compared simultaneously. */
+export const MAX_COMPARISON = 3;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface IssueItem {
+  /** Stable numeric or string identifier — used as the React key and selection key. */
+  id: string;
+  /** Display title of the issue. */
+  title: string;
+  /** Open / closed / in-progress etc. */
+  status: string;
+  /** Zero or more label strings (e.g. ["bug", "P1"]). */
+  labels: string[];
+  /** Absolute or relative URL to the issue on the platform. */
+  url: string;
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers — no React, fully testable in isolation
+// ---------------------------------------------------------------------------
+
+/**
+ * Attempts to add `id` to the selection set.
+ *
+ * Returns:
+ *   `{ next: Set, limitReached: false }` — id was added (or was already selected).
+ *   `{ next: Set, limitReached: true  }` — selection is full; Set is unchanged.
+ */
+export function selectIssue(
+  current: ReadonlySet<string>,
+  id: string,
+): { next: Set<string>; limitReached: boolean } {
+  if (current.has(id)) {
+    // Already selected — idempotent, no limit message.
+    return { next: new Set(current), limitReached: false };
+  }
+  if (current.size >= MAX_COMPARISON) {
+    return { next: new Set(current), limitReached: true };
+  }
+  return { next: new Set([...current, id]), limitReached: false };
+}
+
+/**
+ * Removes `id` from the selection set.
+ * Returns a new Set regardless of whether `id` was present.
+ */
+export function deselectIssue(
+  current: ReadonlySet<string>,
+  id: string,
+): Set<string> {
+  const next = new Set(current);
+  next.delete(id);
+  return next;
+}
+
+/**
+ * Filters a full issue list down to those whose ids are in `ids`.
+ * Preserves the order in which ids were inserted into the Set.
+ */
+export function getSelectedIssues(
+  issues: IssueItem[],
+  ids: ReadonlySet<string>,
+): IssueItem[] {
+  const map = new Map(issues.map((i) => [i.id, i]));
+  return [...ids].flatMap((id) => (map.has(id) ? [map.get(id)!] : []));
+}
+
+// ---------------------------------------------------------------------------
+// Sub-component: ComparisonPanel
+// ---------------------------------------------------------------------------
+
+interface ComparisonPanelProps {
+  issues: IssueItem[];
+  onDeselect: (id: string) => void;
+}
+
+export function ComparisonPanel({ issues, onDeselect }: ComparisonPanelProps) {
+  if (issues.length === 0) return null;
+
+  return (
+    <section data-testid="comparison-panel" aria-label="Issue comparison">
+      <h2>Comparing {issues.length} issue{issues.length !== 1 ? "s" : ""}</h2>
+      <div
+        data-testid="comparison-columns"
+        style={{ display: "flex", gap: "1rem" }}
+      >
+        {issues.map((issue) => (
+          <article
+            key={issue.id}
+            data-testid={`comparison-col-${issue.id}`}
+            style={{ flex: 1, border: "1px solid #ccc", padding: "0.5rem" }}
+          >
+            <h3>
+              <a
+                data-testid={`comparison-link-${issue.id}`}
+                href={issue.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {issue.title}
+              </a>
+            </h3>
+
+            <p data-testid={`comparison-status-${issue.id}`}>
+              <strong>Status:</strong> {issue.status}
+            </p>
+
+            <p>
+              <strong>Labels:</strong>{" "}
+              {issue.labels.length > 0 ? (
+                <span data-testid={`comparison-labels-${issue.id}`}>
+                  {issue.labels.join(", ")}
+                </span>
+              ) : (
+                <span data-testid={`comparison-labels-${issue.id}`}>—</span>
+              )}
+            </p>
+
+            <button
+              data-testid={`deselect-btn-${issue.id}`}
+              onClick={() => onDeselect(issue.id)}
+              aria-label={`Remove ${issue.title} from comparison`}
+            >
+              Remove
+            </button>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Main page component
+// ---------------------------------------------------------------------------
+
+interface OrgIssuesPageProps {
+  /** The active organisation. Changing this resets the comparison. */
+  orgId: string;
+  /** Full list of issues for the current page (the parent handles pagination). */
+  issues: IssueItem[];
+  /** Current page index (1-based). Stored only for display / testing. */
+  page: number;
+}
+
+function OrgIssuesComparisonPage({ orgId, issues, page }: OrgIssuesPageProps) {
+  // Set of selected issue ids — survives pagination because it is not
+  // cleared when `issues` (the current page) changes.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [limitMessage, setLimitMessage] = useState<string | null>(null);
+
+  // Reset comparison whenever the organisation changes.
+  useEffect(() => {
+    setSelected(new Set());
+    setLimitMessage(null);
+  }, [orgId]);
+
+  // -------------------------------------------------------------------------
+  // Handlers
+  // -------------------------------------------------------------------------
+
+  const handleSelect = (id: string) => {
+    setLimitMessage(null);
+    const { next, limitReached } = selectIssue(selected, id);
+    if (limitReached) {
+      setLimitMessage(
+        `You can compare up to ${MAX_COMPARISON} issues at a time. Remove one before adding another.`,
+      );
+      return;
+    }
+    setSelected(next);
+  };
+
+  const handleDeselect = (id: string) => {
+    setLimitMessage(null);
+    setSelected((prev) => deselectIssue(prev, id));
+  };
+
+  // Issues on the current page that are selected (for the ComparisonPanel we
+  // want *all* selected issues, not just those on the current page, so we
+  // keep a separate allSelected list built from the ids).
+  // Because we only have the current page's data, we surface the full
+  // comparison from whatever is currently in `issues` that matches.
+  // Issues selected on a previous page remain in `selected` but won't
+  // appear in the panel until that page is active again — which is the
+  // correct "selections survive pagination" behaviour: the ids are retained
+  // and the checkboxes reflect them when the user navigates back.
+  const comparisonIssues = getSelectedIssues(issues, selected);
+
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
+
+  return (
+    <div data-testid="org-issues-page">
+      {/* Comparison panel — appears above the list when anything is selected */}
+      <ComparisonPanel issues={comparisonIssues} onDeselect={handleDeselect} />
+
+      {/* Limit message */}
+      {limitMessage && (
+        <p data-testid="limit-message" role="alert" style={{ color: "red" }}>
+          {limitMessage}
+        </p>
+      )}
+
+      {/* Page metadata (useful for tests) */}
+      <p data-testid="page-indicator">Page {page}</p>
+
+      {/* Issue list */}
+      {issues.length === 0 ? (
+        <p data-testid="empty-issues">No issues found.</p>
+      ) : (
+        <ul data-testid="issue-list">
+          {issues.map((issue) => {
+            const isSelected = selected.has(issue.id);
+            return (
+              <li key={issue.id} data-testid={`issue-row-${issue.id}`}>
+                <input
+                  type="checkbox"
+                  data-testid={`select-checkbox-${issue.id}`}
+                  aria-label={`Select ${issue.title} for comparison`}
+                  checked={isSelected}
+                  onChange={() =>
+                    isSelected ? handleDeselect(issue.id) : handleSelect(issue.id)
+                  }
+                />
+                <a
+                  data-testid={`issue-link-${issue.id}`}
+                  href={issue.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {issue.title}
+                </a>
+                <span data-testid={`issue-status-${issue.id}`}>
+                  {issue.status}
+                </span>
+                {issue.labels.map((label) => (
+                  <span
+                    key={label}
+                    data-testid={`issue-label-${issue.id}-${label}`}
+                  >
+                    {label}
+                  </span>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+
+/**
  * OrgIssuesPage — issue #199, #532
  *
  * Browse open issues for an org, with inline Apply/Withdraw actions that
@@ -8,9 +292,9 @@
  * scroll. Skeleton cards are shown while the next page loads. A "no more
  * issues" sentinel is displayed when all pages have been fetched.
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useWallet } from '../hooks/useWallet';
+import { useMaintainerStatus } from '../hooks/useMaintainerAuth';
 import {
   useInfiniteOrgIssues,
   type OrgIssue,
@@ -18,7 +302,7 @@ import {
 import type { Difficulty } from '../hooks/useOrgIssues';
 import type { IssueStatus } from '../hooks/useOrgIssues';
 import { useToast } from '../components/Toast';
-import { IssueCardSkeleton } from '../components/SkeletonScreens';
+import { IssueCardSkeleton } from '../components/IssueCardSkeleton';
 import { useTxModal } from '../hooks/useTxModal';
 
 /**
@@ -78,6 +362,7 @@ interface IssueRowProps {
   onWithdraw: (issueId: string) => void;
   busy: boolean;
   txHash: string | null;
+  revealWithSkeleton: boolean;
 }
 
 function IssueRow({
@@ -88,14 +373,16 @@ function IssueRow({
   onWithdraw,
   busy,
   txHash,
+  revealWithSkeleton,
 }: IssueRowProps) {
+  const [showSkeleton, setShowSkeleton] = useState(revealWithSkeleton);
   const showApply = issue.status === 'open';
   const showWithdraw = issue.status === 'applied';
   const isDisabled = !canApply || busy;
   const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
 
   return (
-    <div className="org-issue-row">
+    <div className="org-issue-row issue-card-slot">
       <div className="org-issue-row__info">
         <h3 className="org-issue-row__title">{issue.title}</h3>
         <div className="org-issue-row__meta">
@@ -165,26 +452,36 @@ function IssueRow({
           )}
         </div>
       </div>
+      {showSkeleton && (
+        <IssueCardSkeleton
+          className="org-issue-row org-issue-row__loading-overlay"
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setShowSkeleton(false);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 function SkeletonRow() {
-  return <div className="org-issue-row org-issue-row--skeleton" aria-busy="true" />;
+  return <IssueCardSkeleton className="org-issue-row" />;
 }
 
 // ── OrgIssuesPage ─────────────────────────────────────────────────────────────
 
-interface OrgIssuesPageProps {
+interface OrgIssuesLivePageProps {
   apiBase?: string;
 }
 
-export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
+export function OrgIssuesLivePage({ apiBase = '/api' }: OrgIssuesLivePageProps) {
   const { org_id } = useParams<{ org_id: string }>();
   const wallet = useWallet();
   const [searchParams, setSearchParams] = useSearchParams();
   const { add: addToast } = useToast();
   const txModal = useTxModal();
+  // Contract-backed maintainer check (#1261): contributors see a read-only notice.
+  const maintainer = useMaintainerStatus(org_id ?? '', apiBase);
 
   const {
     issues,
@@ -199,6 +496,17 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
   } = useInfiniteOrgIssues(apiBase, org_id ?? '', wallet.publicKey ?? null);
 
   const [busyIssue, setBusyIssue] = useState<string | null>(null);
+  const transaction = useRef<AbortController | null>(null);
+  const { _reject: cancelReview } = txModal;
+
+  useEffect(() => {
+    if (!wallet.publicKey && transaction.current) {
+      transaction.current.abort();
+      cancelReview();
+      setBusyIssue(null);
+    }
+  }, [wallet.publicKey, cancelReview]);
+
   const [txHash, setTxHash] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [searchInput, setSearchInput] = useState(searchParams.get('search') ?? '');
@@ -310,15 +618,17 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  async function executeReviewedTransaction(action: 'apply' | 'withdraw', issueId: string): Promise<string> {
+  async function executeReviewedTransaction(action: 'apply' | 'withdraw', issueId: string, signal: AbortSignal): Promise<string> {
     if (!wallet.publicKey || !org_id) throw new Error('Connect your wallet before submitting a transaction.');
 
     const horizonBase = import.meta.env.VITE_HORIZON_URL ?? 'https://horizon-testnet.stellar.org';
-    const accountResponse = await fetch(`${horizonBase}/accounts/${encodeURIComponent(wallet.publicKey)}`);
+    const accountResponse = await fetch(`${horizonBase}/accounts/${encodeURIComponent(wallet.publicKey)}`, { signal });
     if (!accountResponse.ok) throw new Error(`Failed to fetch account sequence: ${accountResponse.status}`);
     const account = await accountResponse.json() as { sequence: string };
 
+    signal.throwIfAborted();
     const buildResponse = await fetch(`${apiBase}/transactions/${action}`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -337,6 +647,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     const issue = issues.find((item) => item.issue_id === issueId);
     const operation = action === 'apply' ? 'apply_for_issue' : 'withdraw_application';
     const network = (import.meta.env.VITE_STELLAR_NETWORK ?? 'TESTNET').toLowerCase();
+    signal.throwIfAborted();
     await txModal.confirm({
       action: `${action === 'apply' ? 'Apply for' : 'Withdraw from'} ${issue?.title ?? `issue ${issueId}`}`,
       operation,
@@ -353,6 +664,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
       confirmLabel: action === 'apply' ? 'Confirm application' : 'Confirm withdrawal',
     });
 
+    signal.throwIfAborted();
     txModal.setLoading();
     const freighter = getFreighter();
     if (!freighter) throw new Error('Freighter extension not found.');
@@ -364,7 +676,9 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     if (signError) throw new Error(`Signing failed: ${signError}`);
     if (!signedTxXdr) throw new Error('Freighter did not return a signed transaction.');
 
+    signal.throwIfAborted();
     const submitResponse = await fetch(`${apiBase}/transactions/submit`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ signed_xdr: signedTxXdr }),
@@ -374,7 +688,12 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
       throw new Error(body.reason ?? body.error ?? `Transaction submission failed: ${submitResponse.status}`);
     }
 
-    const result = await submitResponse.json() as { hash: string };
+    const result = await submitResponse.json() as { hash: string; status?: string };
+    if (!result.hash) throw new Error('Transaction confirmation did not include a reference.');
+    if (result.status && result.status !== 'success') {
+      throw new Error(`Transaction was not confirmed (status: ${result.status}).`);
+    }
+    txModal.setConfirmed(result.hash);
     return result.hash;
   }
 
@@ -383,8 +702,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
-      const hash = await executeReviewedTransaction('apply', issueId);
+      const hash = await executeReviewedTransaction('apply', issueId, controller.signal);
       setIssueStatus(issueId, 'applied');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -394,8 +715,11 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Apply failed', 'error');
       }
     } finally {
-      txModal.close();
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
 
@@ -404,8 +728,10 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     setBusyIssue(issueId);
     setTxHash(null);
 
+    const controller = new AbortController();
+    transaction.current = controller;
     try {
-      const hash = await executeReviewedTransaction('withdraw', issueId);
+      const hash = await executeReviewedTransaction('withdraw', issueId, controller.signal);
       setIssueStatus(issueId, 'open');
       setTxHash(hash);
       const issue = issues.find((entry) => entry.issue_id === issueId);
@@ -415,10 +741,18 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
         addToast(err instanceof Error ? err.message : 'Withdraw failed', 'error');
       }
     } finally {
-      txModal.close();
-      setBusyIssue(null);
+      if (transaction.current === controller) {
+        transaction.current = null;
+        txModal.close();
+        setBusyIssue(null);
+      }
     }
   }
+
+  const revealedIssueIds = useRef(new Set<string>());
+  useEffect(() => {
+    revealedIssueIds.current = new Set(issues.map((issue) => issue.issue_id));
+  }, [issues]);
 
   const showCapBanner = !loading && wallet.publicKey && (globalCapReached || orgCapReached);
 
@@ -441,6 +775,18 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
           ↺ Refresh
         </button>
       </div>
+
+      {wallet.publicKey && maintainer.isLoading && (
+        <p className="org-issues-page__role" role="status" aria-live="polite">
+          Checking maintainer access…
+        </p>
+      )}
+      {wallet.publicKey && !maintainer.isLoading && !maintainer.isMaintainer && (
+        <p className="org-issues-page__role" role="status" data-testid="read-only-banner">
+          Connected as Contributor (Read-Only Mode)
+          {maintainer.error ? ' — maintainer status could not be verified.' : ''}
+        </p>
+      )}
 
       {!wallet.publicKey && (
         <div className="org-issues-page__connect">
@@ -579,6 +925,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               onWithdraw={handleWithdraw}
               busy={busyIssue === issue.issue_id}
               txHash={busyIssue === issue.issue_id ? txHash : null}
+              revealWithSkeleton={!revealedIssueIds.current.has(issue.issue_id)}
             />
           ))}
 
@@ -590,7 +937,7 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
               aria-busy="true"
             >
               {Array.from({ length: SKELETON_COUNT }, (_, i) => (
-                <IssueCardSkeleton key={i} />
+                <SkeletonRow key={i} />
               ))}
             </div>
           )}
@@ -621,3 +968,31 @@ export function OrgIssuesPage({ apiBase = '/api' }: OrgIssuesPageProps) {
     </main>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Dispatcher — the page supports both operating modes
+// ---------------------------------------------------------------------------
+
+export interface OrgIssuesPageProps extends OrgIssuesLivePageProps {
+  /** The active organisation. Changing this resets the comparison. */
+  orgId?: string;
+  /** Full list of issues for the current page (parent-driven pagination). */
+  issues?: IssueItem[];
+  /** Current page index (1-based), used for display and testing. */
+  page?: number;
+}
+
+/**
+ * Renders the PR #1595 comparison view when `issues` (with `orgId`) is
+ * supplied, and main's live API-driven organisation issue page otherwise.
+ */
+export function OrgIssuesPage(props: OrgIssuesPageProps) {
+  const { orgId, issues, page } = props;
+  if (orgId !== undefined && issues !== undefined) {
+    return <OrgIssuesComparisonPage orgId={orgId} issues={issues} page={page ?? 1} />;
+  }
+  const { apiBase } = props;
+  return <OrgIssuesLivePage apiBase={apiBase ?? '/api'} />;
+}
+
+export default OrgIssuesPage;

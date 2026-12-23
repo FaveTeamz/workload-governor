@@ -37,12 +37,12 @@ permissions:
   pull-requests: write     # required to post PR comment
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 1. Rust — cargo audit
   # ──────────────────────────────────────────────────────────────────────
   audit-rust:
@@ -50,6 +50,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
@@ -154,6 +157,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
@@ -255,7 +261,7 @@ jobs:
           sarif_file: npm-audit-backend.sarif
           category: npm-audit-backend
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 3. Frontend — npm audit
   # ──────────────────────────────────────────────────────────────────────
   audit-frontend:
@@ -263,6 +269,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.audit.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 
@@ -331,7 +340,7 @@ jobs:
           sarif_file: npm-audit-frontend.sarif
           category: npm-audit-frontend
 
-  # ──────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────
   # 4. Docker image — Trivy scan (OS-level CVEs)
   # ──────────────────────────────────────────────────────────────────────
   audit-trivy:
@@ -339,6 +348,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       result: ${{ steps.trivy-summary.outputs.result }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
 

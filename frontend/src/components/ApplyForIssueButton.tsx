@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
+import './ApplyForIssueButton.css';
 
 export interface ApplyForIssueButtonProps {
-  contributorAddress: string;
+  contributorAddress: string | null;
   orgId: string;
   issueId: number;
-  globalAppCount: number;
+  globalAppCount: number | null | undefined;
+  loading?: boolean;
   maxGlobalLimit?: number; // default: 15
   onApplyContractCall: (contributor: string, orgId: string, issueId: number) => Promise<boolean>;
   onStateChanged?: () => void;
@@ -15,6 +17,7 @@ export const ApplyForIssueButton: React.FC<ApplyForIssueButtonProps> = ({
   orgId,
   issueId,
   globalAppCount,
+  loading = false,
   maxGlobalLimit = 15,
   onApplyContractCall,
   onStateChanged,
@@ -22,10 +25,29 @@ export const ApplyForIssueButton: React.FC<ApplyForIssueButtonProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const isLimitReached = globalAppCount >= maxGlobalLimit;
+  const reasonId = useId();
+  const checking = loading || globalAppCount == null;
+  const atLimit = globalAppCount != null && globalAppCount >= maxGlobalLimit;
+  const disconnected = !contributorAddress?.trim();
+  const disabled = disconnected || checking || atLimit || isSubmitting;
+
+  let label = 'Apply for Issue';
+  let reason: React.ReactNode = null;
+  if (isSubmitting) {
+    label = 'Applying…';
+    reason = 'Submitting your application. Please wait for confirmation.';
+  } else if (disconnected) {
+    reason = <>Connect your wallet to apply. <a href="/#/">Open the dashboard</a> and choose Connect Wallet.</>;
+  } else if (checking) {
+    label = 'Checking eligibility…';
+    reason = 'Checking your pending applications. This button will update automatically.';
+  } else if (atLimit) {
+    label = `Apply Disabled (${globalAppCount}/${maxGlobalLimit})`;
+    reason = <>You’ve reached the limit of {maxGlobalLimit} pending applications. Withdraw one before applying again. <a href="/#/issues">Review issues</a></>;
+  }
 
   const handleApply = async () => {
-    if (isLimitReached || isSubmitting) return;
+    if (disabled || !contributorAddress) return;
 
     setIsSubmitting(true);
     setErrorMessage(null);
@@ -36,7 +58,7 @@ export const ApplyForIssueButton: React.FC<ApplyForIssueButtonProps> = ({
       } else {
         setErrorMessage('Failed to submit application.');
       }
-    } catch (err) {
+    } catch {
       setErrorMessage('Contract error submitting application.');
     } finally {
       setIsSubmitting(false);
@@ -44,46 +66,21 @@ export const ApplyForIssueButton: React.FC<ApplyForIssueButtonProps> = ({
   };
 
   return (
-    <div className="relative group inline-block">
+    <div className="issue-application">
       <button
+        type="button"
+        className="btn btn-primary"
+        disabled={disabled}
+        aria-busy={isSubmitting || (!disconnected && checking)}
+        aria-describedby={reason || errorMessage ? reasonId : undefined}
+        aria-label={disabled ? undefined : `Apply for issue ${issueId} in ${orgId}`}
         onClick={handleApply}
-        disabled={isLimitReached || isSubmitting}
-        aria-disabled={isLimitReached || isSubmitting}
-        aria-label={
-          isSubmitting
-            ? 'Applying for issue…'
-            : isLimitReached
-            ? 'Apply disabled: global application limit of 15 reached'
-            : `Apply for issue ${issueId} in ${orgId}`
-        }
-        className={`px-4 py-2 rounded-md font-semibold text-sm transition-all duration-200 flex items-center gap-2 ${
-          isLimitReached
-            ? 'bg-red-100 text-red-400 border border-red-200 cursor-not-allowed dark:bg-red-950/40 dark:text-red-500 dark:border-red-900/50'
-            : isSubmitting
-            ? 'bg-indigo-400 text-white cursor-wait'
-            : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md cursor-pointer'
-        }`}
       >
-        {isSubmitting ? (
-          <>
-            <span className="animate-spin inline-block w-4 h-4 border-2 border-current border-t-transparent rounded-full" />
-            Applying...
-          </>
-        ) : isLimitReached ? (
-          <>🚫 Apply Disabled (15/15)</>
-        ) : (
-          <>📝 Apply for Issue</>
-        )}
+        {label}
       </button>
-
-      {/* Tooltip explaining why Apply button is disabled when limit is 15 */}
-      {isLimitReached && (
-        <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 hidden group-hover:block w-64 p-2.5 bg-slate-900 text-white text-xs rounded-lg shadow-xl text-center z-30">
-          ⚠️ You have reached the global limit of 15 pending applications. Withdraw an existing application to apply for new issues.
-        </div>
-      )}
-
-      {errorMessage && <p className="text-xs text-red-600 mt-1">{errorMessage}</p>}
+      <div id={reasonId} role="status">
+        {reason || errorMessage}
+      </div>
     </div>
   );
 };

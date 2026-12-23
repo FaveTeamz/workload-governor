@@ -21,6 +21,7 @@ export function truncateAddress(address: string): string {
  */
 export function WalletAddress({ address }: WalletAddressProps) {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   async function handleCopy() {
     try {
@@ -44,11 +45,14 @@ export function WalletAddress({ address }: WalletAddressProps) {
   return (
     <span
       className="wallet-address"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+      style={{ display: 'inline-flex', alignItems: 'flex-start', gap: '0.25rem', maxWidth: '100%', flexWrap: 'wrap' }}
     >
-      <span title={address} style={{ fontFamily: 'monospace', cursor: 'default' }}>
-        {truncateAddress(address)}
+      <span title={address} style={{ fontFamily: 'monospace', cursor: 'default', overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
+        {expanded ? address.match(/.{1,4}/g)?.join(' ') ?? address : truncateAddress(address)}
       </span>
+      <button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} aria-label={expanded ? 'Collapse wallet address' : 'Show full wallet address'}>
+        {expanded ? 'Show less' : 'Show full address'}
+      </button>
       <button
         type="button"
         onClick={handleCopy}

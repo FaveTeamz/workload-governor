@@ -44,7 +44,7 @@ jobs:
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -62,6 +62,8 @@ jobs:
           echo "### fuzz_withdraw" >> "$GITHUB_STEP_SUMMARY"
           echo "Running for ${MAX_TIME}s with seed corpus fuzz/corpus/fuzz_withdraw/" \
             >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/fuzz-repro-manifest.py --target fuzz_withdraw --corpus fuzz/corpus/fuzz_withdraw \
+            --max-total-time "$MAX_TIME" --output fuzz/artifacts/fuzz_withdraw/repro-manifest.json
           cargo +nightly fuzz run fuzz_withdraw \
             fuzz/corpus/fuzz_withdraw \
             -- -max_total_time="${MAX_TIME}" 2>&1 | tee /tmp/fuzz_withdraw.log || true
@@ -75,6 +77,8 @@ jobs:
           echo "### fuzz_revoke" >> "$GITHUB_STEP_SUMMARY"
           echo "Running for ${MAX_TIME}s with seed corpus fuzz/corpus/fuzz_revoke/" \
             >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/fuzz-repro-manifest.py --target fuzz_revoke --corpus fuzz/corpus/fuzz_revoke \
+            --max-total-time "$MAX_TIME" --output fuzz/artifacts/fuzz_revoke/repro-manifest.json
           cargo +nightly fuzz run fuzz_revoke \
             fuzz/corpus/fuzz_revoke \
             -- -max_total_time="${MAX_TIME}" 2>&1 | tee /tmp/fuzz_revoke.log || true
@@ -90,6 +94,8 @@ jobs:
             >> "$GITHUB_STEP_SUMMARY"
           echo "Running for ${MAX_TIME}s with seed corpus fuzz/corpus/fuzz_lifecycle/" \
             >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/fuzz-repro-manifest.py --target fuzz_lifecycle --corpus fuzz/corpus/fuzz_lifecycle \
+            --max-total-time "$MAX_TIME" --output fuzz/artifacts/fuzz_lifecycle/repro-manifest.json
           mkdir -p fuzz/corpus/fuzz_lifecycle fuzz/artifacts/fuzz_lifecycle
           cargo +nightly fuzz run fuzz_lifecycle \
             fuzz/corpus/fuzz_lifecycle \
@@ -100,7 +106,7 @@ jobs:
 
       - name: Upload fuzz artifacts (crashes / timeouts)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-weekly-artifacts-${{ github.run_id }}
           path: |
@@ -115,13 +121,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
 
       - name: Restore cargo cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -139,6 +145,8 @@ jobs:
           echo "### fuzz_xdr_envelope" >> "$GITHUB_STEP_SUMMARY"
           echo "Running for ${MAX_TIME}s with seed corpus fuzz/corpus/fuzz_xdr_envelope/" \
             >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/fuzz-repro-manifest.py --target fuzz_xdr_envelope --corpus fuzz/corpus/fuzz_xdr_envelope \
+            --max-total-time "$MAX_TIME" --output fuzz/artifacts/fuzz_xdr_envelope/repro-manifest.json
           cargo +nightly fuzz run fuzz_xdr_envelope \
             fuzz/corpus/fuzz_xdr_envelope \
             -- -max_total_time="${MAX_TIME}" 2>&1 | tee /tmp/fuzz_xdr_envelope.log || true

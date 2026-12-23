@@ -1,9 +1,14 @@
 # Benchmarking
 
-WorkloadGovernor ships a lightweight benchmark suite that measures CPU
-instruction cost for the four core contract operations. The suite runs as
-ordinary Rust tests (no separate benchmark harness) so it integrates cleanly
-with the existing `cargo test --features testutils` workflow.
+The [committed baseline](../benchmarks-baseline.json) records four contract
+operations. Its comment identifies GitHub Actions `ubuntu-latest`, Soroban
+SDK 22.0.0 and native test mode. It gives no run ID or source commit.
+
+**Prerequisite for fresh measurements** — This checkout lacks the Rust
+`bench_` tests described below. Check the revision with
+`git grep -n 'fn bench_' -- '*.rs'`. If absent, obtain the producing revision
+or its archived output before reviewing numbers. Do not renew the baseline
+from a run with zero matching tests. The checker exits 3 on empty input.
 
 ## Overview
 
@@ -29,6 +34,9 @@ whether the increase is intentional.
 
 ## Running Benchmarks Locally
 
+From the repository root on a revision with the benchmark tests, use Rust
+with Cargo, the locked dependencies and Node.js 20 (as in CI).
+
 ```bash
 # Print all benchmark results to the terminal
 cargo test --features testutils bench_ -- --nocapture
@@ -38,7 +46,7 @@ cargo test --features testutils bench_ -- --nocapture 2>&1 \
   | node scripts/check-benchmarks.js
 ```
 
-Each benchmark prints a single line to stdout:
+Example output expected by the parser follows.
 
 ```
 bench_apply_for_issue: 1987234 cpu_insns
@@ -49,7 +57,7 @@ bench_check_consistency: 1543210 cpu_insns
 
 ## How the Measurement Works
 
-The tests use `soroban_sdk::testutils::budget::Budget`:
+An illustrative producer resets the Soroban budget before the measured call.
 
 ```rust
 // Reset the cost tracker immediately before the operation.
@@ -60,15 +68,9 @@ println!("bench_apply_for_issue: {} cpu_insns", cost);
 ```
 
 `cpu_instruction_cost()` returns the cumulative CPU instruction cost since the
-last `reset_default()` call. The environment is created with
-`env.budget().reset_unlimited()` so the benchmark never hits the default budget
-cap — it measures the true cost of the operation.
-
-**Native vs WASM numbers**: Soroban's test host runs Rust code natively. Native
-instruction counts are typically **5–20× lower** than the WASM-equivalent on
-mainnet. The baselines and regression checks are therefore relative, not
-absolute. A 10% increase in native cost corresponds to roughly a 10% increase
-on-chain.
+last reset. The unit `cpu_insns` represents Soroban host budget instructions.
+Use these native estimates for relative comparisons. They do not measure
+elapsed time or predict a specific on-chain WASM fee.
 
 ## The Baseline File
 
@@ -86,29 +88,50 @@ reference CPU instruction costs for each benchmark:
 }
 ```
 
-CI reads this file and fails if any measured value exceeds the baseline by more
-than 10%.
+The [workflow](../.github/workflows/benchmark-regression.yml) captures Cargo
+output in `bench-output.txt` and feeds it to the [Node checker](../scripts/check-benchmarks.js).
+The checker compares each parsed name against the checked-out JSON. Only
+explicit update mode writes the baseline. A push to main never refreshes it.
+
+For example, if `bench_apply_for_issue` rises from 2,050,000 to 2,296,000
+cpu_insns, the change is `(2,296,000 - 2,050,000) / 2,050,000 × 100 = +12%`.
+This exceeds the default PR threshold. Exactly +10% passes.
 
 ## Updating the Baseline Intentionally
 
-When a change *knowingly* increases instruction cost — for example because a new
-storage write or an extra event was added on purpose — the baseline must be
-updated before the PR can merge.
+### Step 1 — Review before changing the reference
 
-### Step 1: Confirm the increase is intentional
+- [ ] Record base and candidate SHAs, workflow run links, command, features
+  and raw output for both. Compare against the unchanged base JSON first.
+- [ ] Compare `rustc -Vv`, `cargo -V`, `node -v`, SDK versions in `Cargo.lock`
+  and build profile. Record runner image, OS, CPU model and architecture
+  (`uname -a` and `lscpu` on Linux). Repeat on matched machines and toolchains
+  if they differ.
+- [ ] Confirm both runs succeeded and contain every expected name. Investigate
+  missing or new rows and repeat unexpected changes before accepting them.
+- [ ] In the PR, list old and new counts, percentage and rationale per changed
+  row. Explain the benefit of any added cost, such as an extra write that
+  prevents duplicate processing, and why the trade-off is acceptable.
 
-Review the benchmark output in the failing CI job. Understand why the cost went
-up and confirm it is the expected consequence of your change.
+### Step 2 — Renew from the reviewed candidate output
 
-### Step 2: Capture new baseline values locally
+Save the complete candidate log as `bench-output.txt`. From the repository
+root with the original baseline still in place, run the comparison first.
 
 ```bash
-cargo test --features testutils bench_ -- --nocapture 2>&1 \
-  | BENCH_UPDATE=1 node scripts/check-benchmarks.js
+node scripts/check-benchmarks.js < bench-output.txt
 ```
 
-This rewrites the `cpu_insns` values in `benchmarks-baseline.json` to match the
-current measurements and exits 0.
+After reviewing the differences, regenerate and inspect the diff.
+
+```bash
+BENCH_UPDATE=1 node scripts/check-benchmarks.js < bench-output.txt
+git diff -- benchmarks-baseline.json
+```
+
+Update mode writes every parsed measurement and retains unmatched rows.
+Exclude unrelated changes, describe new entries and refresh the provenance
+comment if the reference environment changed.
 
 ### Step 3: Commit the updated baseline
 
@@ -119,11 +142,8 @@ git commit -m "bench: update baseline for <reason>"
 
 Push the commit as part of your PR. CI will now compare against the new values.
 
-### Alternatively: edit the file manually
-
-You can also open `benchmarks-baseline.json` and update the `cpu_insns` values
-by hand, then commit it. The script will validate the new baseline format on
-the next CI run.
+Keep the baseline commit separate so reviewers can inspect the performance
+decision independently of the implementation.
 
 ## Adjusting the Regression Threshold
 
@@ -156,8 +176,7 @@ from the Actions tab to inspect the exact numbers produced by any CI run.
 
 ## Adding a New Benchmark
 
-1. Add a `bench_<name>` test to the `bench` module in `src/test.rs` following
-   the pattern of the existing tests (reset budget, call the operation, print
+1. Add a `bench_<name>` test in a test module in `src/test.rs` (reset budget, call the operation, print
    `bench_<name>: <n> cpu_insns`).
 2. Run the benchmarks locally and pipe through `BENCH_UPDATE=1` to add the new
    entry to `benchmarks-baseline.json`.

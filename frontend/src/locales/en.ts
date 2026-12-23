@@ -15,6 +15,12 @@ export const en = {
     disconnect:     'Disconnect',
     language:       'Language',
   },
+  keyboard_shortcuts: {
+    title:              'Keyboard Shortcuts',
+    search_placeholder: 'Search shortcuts by key or description',
+    no_results:         'No shortcuts match your search',
+    reset:              'Reset search',
+  },
 } as const
 
 /** Structural type derived from the English source-of-truth. */

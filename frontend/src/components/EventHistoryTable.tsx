@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { EmptyState } from "./EmptyState";
 import { Badge } from "./Badge";
 import type { BadgeVariant } from "./Badge";
+import "./EventHistoryTable.css";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -25,6 +26,7 @@ export interface ContractEvent {
 type SortDir = "asc" | "desc";
 
 type FilterValue = "all" | "application" | "assignment" | "completion" | "revocation";
+type TimeZoneMode = "local" | "utc";
 
 const PAGE_SIZE = 25;
 
@@ -50,19 +52,22 @@ function truncateHash(hash: string, chars = 8): string {
   return `${hash.slice(0, chars)}…${hash.slice(-chars)}`;
 }
 
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
+function formatTimestamp(iso: string, mode: TimeZoneMode): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "Invalid timestamp";
+  return new Intl.DateTimeFormat(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  });
+    ...(mode === "utc" ? { timeZone: "UTC" } : {}),
+  }).format(date);
 }
 
 // ── Copy-to-clipboard button ──────────────────────────────────────────────────
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, label = "transaction hash" }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
 
   async function handleCopy() {
@@ -79,7 +84,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       className="eht-copy-btn"
       onClick={handleCopy}
-      aria-label={copied ? "Copied!" : `Copy transaction hash ${text}`}
+      aria-label={copied ? "Copied!" : `Copy ${label} ${text}`}
       title={copied ? "Copied!" : "Copy to clipboard"}
       type="button"
     >
@@ -185,6 +190,7 @@ export function EventHistoryTable({
 
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [filter, setFilter] = useState<FilterValue>("all");
+  const [timeZoneMode, setTimeZoneMode] = useState<TimeZoneMode>("local");
   const [page, setPage] = useState(1);
 
   // Fetch from API unless events were injected as props
@@ -292,16 +298,38 @@ export function EventHistoryTable({
             ))}
           </select>
         </label>
+        <label className="eht-filter-label" htmlFor="eht-time-zone">
+          Timestamp zone
+          <select
+            id="eht-time-zone"
+            className="eht-filter-select"
+            aria-label="Timestamp display zone"
+            value={timeZoneMode}
+            onChange={(event) => setTimeZoneMode(event.target.value as TimeZoneMode)}
+          >
+            <option value="local">Local</option>
+            <option value="utc">UTC</option>
+          </select>
+        </label>
+        <span className="eht-zone-indicator" role="status">
+          Times shown in {timeZoneMode === "utc" ? "UTC" : "local time"}
+        </span>
       </div>
 
       {sorted.length === 0 ? (
         <EmptyState variant="no-events" />
       ) : (
         <>
-          <div className="table-wrap" role="region" aria-label="Event history table" tabIndex={0}>
-            <table className="table eht-table">
+          <button type="button" className="eht-mobile-sort btn btn-ghost btn-sm" onClick={toggleSort}>
+            {sortDir === "desc" ? "Newest first" : "Oldest first"} <SortIndicator dir={sortDir} />
+          </button>
+          <div className="table-wrap eht-card-wrap" role="region" aria-label="Event history table" tabIndex={0}>
+            <table className="table eht-table" role="table">
               <caption className="table__caption">
                 {filtered.length} event{filtered.length !== 1 ? "s" : ""}
+                <span className="visually-hidden">
+                  {sortDir === "desc" ? ", newest first" : ", oldest first"}
+                </span>
                 {filter !== "all" ? ` · ${FILTER_OPTIONS.find((o) => o.value === filter)?.label}` : ""}
               </caption>
               <thead>
@@ -329,20 +357,20 @@ export function EventHistoryTable({
                   <th scope="col">Transaction Hash</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {pageItems.map((ev) => (
-                  <tr key={ev.id} className="eht-row">
-                    <td>
+                  <tr key={ev.id} className="eht-row" role="row">
+                    <td role="cell" data-label="Event Type">
                       <Badge variant={EVENT_BADGE[ev.event_type] ?? "neutral"}>
                         {ev.event_type}
                       </Badge>
                     </td>
-                    <td>{ev.org_id}</td>
-                    <td className="eht-issue-id">{ev.issue_id}</td>
-                    <td>
-                      <time dateTime={ev.timestamp}>{formatTimestamp(ev.timestamp)}</time>
+                    <td role="cell" data-label="Org">{ev.org_id}</td>
+                    <td className="eht-issue-id" role="cell" data-label="Issue ID">{ev.issue_id}</td>
+                    <td role="cell" data-label="Timestamp">
+                      <time dateTime={ev.timestamp}>{formatTimestamp(ev.timestamp, timeZoneMode)}</time>
                     </td>
-                    <td className="eht-txhash-cell">
+                    <td className="eht-txhash-cell" role="cell" data-label="Transaction Hash">
                       <a
                         href={`https://stellar.expert/explorer/testnet/tx/${ev.tx_hash}`}
                         target="_blank"
@@ -355,6 +383,12 @@ export function EventHistoryTable({
                       </a>
                       <CopyButton text={ev.tx_hash} />
                     </td>
+                    {ev.contributor && (
+                      <td className="eht-mobile-contributor" role="cell" data-label="Contributor">
+                        <span title={ev.contributor}>{truncateHash(ev.contributor)}</span>
+                        <CopyButton text={ev.contributor} label="contributor address" />
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

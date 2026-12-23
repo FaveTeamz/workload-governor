@@ -58,6 +58,6 @@ pub enum ContractError {
     /// Application TTL values must be nonzero, within the platform cap, and threshold <= target.
     InvalidApplicationTtl         = 22,
 
-    /// The current ledger plus the governance voting duration exceeds `u32`.
-    ProposalDeadlineOverflow      = 24,
+    /// The proposal has already been executed and can no longer receive votes.
+    ProposalAlreadyExecuted       = 23,
 }

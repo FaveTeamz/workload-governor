@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Rust build artifacts
 /target
 target/
@@ -30,3 +31,18 @@ Thumbs.db
 
 # Test coverage
 coverage/
+__pycache__/
+
+# Compiled frontend artifacts accidentally placed under backend source
+/src/**/*.js
+/src/**/*.js.map
+bench-results/
+=======
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.lock
+>>>>>>> refs/remotes/pull-head/1593
+
+# Frontend build output
+frontend/dist/

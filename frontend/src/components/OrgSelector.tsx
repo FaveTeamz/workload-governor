@@ -17,6 +17,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useBookmarkedOrgs } from "../hooks/useBookmarkedOrgs";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,6 +74,7 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   const [orgs, setOrgs] = useState<Org[]>(propOrgs ?? []);
   const [loading, setLoading] = useState(!propOrgs);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -88,14 +90,15 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
   // Fetch orgs from API unless injected
   const fetchOrgs = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetch(`${apiBase}/orgs`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json() as { orgs: Org[] };
       setOrgs(data.orgs ?? []);
     } catch {
-      // silently fall back to empty list
       setOrgs([]);
+      setLoadError("Could not load organisations. Check your connection and retry.");
     } finally {
       setLoading(false);
     }
@@ -121,13 +124,16 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   // ── Filtered options ────────────────────────────────────────────────────────
 
-  const filtered: Org[] = [
-    ALL_ORGS_OPTION,
-    ...orgs.filter((o) =>
-      o.name.toLowerCase().includes(query.toLowerCase()) ||
-      o.id.toLowerCase().includes(query.toLowerCase())
-    ),
-  ];
+  // Bookmarked orgs are pinned under "Favorite Organizations", right after
+  // "All Orgs" (#1264). Keyboard navigation follows this same order.
+  const { isBookmarked, toggleBookmark } = useBookmarkedOrgs();
+  const matching = orgs.filter((o) =>
+    o.name.toLowerCase().includes(query.toLowerCase()) ||
+    o.id.toLowerCase().includes(query.toLowerCase())
+  );
+  const favorites = matching.filter((o) => isBookmarked(o.id));
+  const others = matching.filter((o) => !isBookmarked(o.id));
+  const filtered: Org[] = [ALL_ORGS_OPTION, ...favorites, ...others];
 
   // ── Selection ────────────────────────────────────────────────────────────────
 
@@ -244,6 +250,9 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
 
   const displayValue = open ? query : (selectedOrg.id === "" ? "" : selectedOrg.name);
   const placeholder = loading ? "Loading organisations…" : "Search or select an org…";
+  const hasSearchMatches = orgs.some((org) =>
+    org.name.toLowerCase().includes(query.toLowerCase()) || org.id.toLowerCase().includes(query.toLowerCase())
+  );
 
   return (
     <div
@@ -291,6 +300,16 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           }}
           onKeyDown={handleKeyDown}
         />
+        {selectedOrg.id && (
+          <button
+            className="org-selector__chevron"
+            type="button"
+            aria-label={`Clear organisation filter ${selectedOrg.name}`}
+            onClick={() => selectOrg(ALL_ORGS_OPTION)}
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        )}
         <button
           className="org-selector__chevron"
           tabIndex={-1}
@@ -305,7 +324,14 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
         </button>
       </div>
 
-      {open && (
+      {open && loadError ? (
+        <div className="org-selector__load-error" role="alert">
+          <p>{loadError}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onMouseDown={(event) => event.preventDefault()} onClick={() => void fetchOrgs()}>
+            Retry loading organisations
+          </button>
+        </div>
+      ) : open && (
         <ul
           ref={listboxRef}
           id={listboxId}
@@ -313,12 +339,26 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
           className="org-selector__listbox"
           aria-label="Organisations"
         >
-          {filtered.length === 0 ? (
+          {query.trim() && !hasSearchMatches ? (
             <li className="org-selector__no-results" role="option" aria-selected={false}>
               No organisations match "{query}"
             </li>
           ) : (
-            filtered.map((org, idx) => (
+            filtered.flatMap((org, idx) => [
+              ...(favorites.length > 0 && idx === 1
+                ? [
+                    <li key="__favorites__" role="presentation" className="org-selector__group-label">
+                      Favorite Organizations
+                    </li>,
+                  ]
+                : []),
+              ...(favorites.length > 0 && idx === favorites.length + 1 && others.length > 0
+                ? [
+                    <li key="__all-orgs__" role="presentation" className="org-selector__group-label">
+                      All Organizations
+                    </li>,
+                  ]
+                : []),
               <li
                 key={org.id || "__all__"}
                 id={`org-option-${org.id || "all"}`}
@@ -349,11 +389,29 @@ export function OrgSelector({ apiBase = "/api", onSelect, orgs: propOrgs }: OrgS
                     {org.activeIssueCount}
                   </span>
                 )}
+                {org.id !== "" && (
+                  <button
+                    type="button"
+                    className={`org-selector__bookmark${isBookmarked(org.id) ? " org-selector__bookmark--on" : ""}`}
+                    aria-label="Bookmark organization"
+                    aria-pressed={isBookmarked(org.id)}
+                    title={isBookmarked(org.id) ? `Remove ${org.name} from favorites` : `Add ${org.name} to favorites`}
+                    tabIndex={-1}
+                    onMouseDown={(e) => {
+                      // Toggle the bookmark without selecting the org or closing the list.
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleBookmark(org.id);
+                    }}
+                  >
+                    {isBookmarked(org.id) ? "★" : "☆"}
+                  </button>
+                )}
                 {selectedOrg.id === org.id && (
                   <span className="org-selector__checkmark" aria-hidden="true">✓</span>
                 )}
-              </li>
-            ))
+              </li>,
+            ])
           )}
         </ul>
       )}

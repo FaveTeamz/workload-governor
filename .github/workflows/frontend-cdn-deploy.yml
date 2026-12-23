@@ -20,7 +20,7 @@ on:
           - production
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
 
 permissions:
   contents: read
@@ -109,18 +109,32 @@ jobs:
           aws s3 sync frontend/dist/assets/ \
             "s3://${{ steps.targets.outputs.s3_bucket }}/assets/" \
             --cache-control "public, max-age=31536000, immutable" \
-            --content-encoding identity \
-            --delete
+            --content-encoding identity
 
       # ── Sync root files (no-cache: index.html, favicons, etc.) ───────────
-      - name: Upload root files to S3 (no-cache)
+      - name: Upload non-entry root files to S3 (no-cache)
         run: |
-          # Upload everything except the assets/ directory
+          # Keep the currently promoted entry point and old immutable bundles
+          # intact until the candidate and every referenced asset are verified.
           aws s3 sync frontend/dist/ \
             "s3://${{ steps.targets.outputs.s3_bucket }}/" \
             --cache-control "no-cache, no-store, must-revalidate" \
             --exclude "assets/*" \
+            --exclude "index.html" \
             --delete
+
+      - name: Verify referenced assets exist in S3
+        env:
+          CDN_BUCKET: ${{ steps.targets.outputs.s3_bucket }}
+        run: python3 scripts/verify-cdn-assets.py --bucket "$CDN_BUCKET"
+
+      - name: Promote verified HTML entry point
+        env:
+          CDN_BUCKET: ${{ steps.targets.outputs.s3_bucket }}
+        run: |
+          aws s3 cp frontend/dist/index.html "s3://${CDN_BUCKET}/index.html" \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --content-type "text/html; charset=utf-8"
 
       # ── CloudFront cache invalidation ────────────────────────────────────
       # Invalidate the SPA entry point and any JS/CSS files at the root to

@@ -1,12 +1,15 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
+  isAllowed as freighterIsAllowed,
   isConnected as freighterIsConnected,
   getAddress as freighterGetAddress,
   getNetwork as freighterGetNetwork,
 } from "@stellar/freighter-api";
 
 const STORAGE_KEY = "wg_wallet_pubkey";
-const EXPECTED_NETWORK = "TESTNET";
+export const WALLET_DISCONNECTED_MESSAGE = "Wallet disconnected. Please reconnect to continue.";
+const HEARTBEAT_INTERVAL = 500;
+const EXPECTED_NETWORK = ((import.meta.env.VITE_STELLAR_NETWORK as string | undefined) ?? "testnet").toUpperCase();
 
 /** Message type sent by the Freighter browser extension. */
 interface FreighterMessage {
@@ -39,6 +42,7 @@ export interface WalletState {
   isInstalled: boolean;
   /** True when the wallet is connected to a different network than expected. */
   networkMismatch: boolean;
+  walletNetwork: string | null;
 }
 
 export interface UseWallet extends WalletState {
@@ -47,13 +51,29 @@ export interface UseWallet extends WalletState {
 }
 
 export function useWallet(): UseWallet {
-  const [publicKey, setPublicKey] = useState<string | null>(
+  const [publicKey, updatePublicKey] = useState<string | null>(
     () => localStorage.getItem(STORAGE_KEY)
   );
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
   const [networkMismatch, setNetworkMismatch] = useState(false);
+  const [walletNetwork, setWalletNetwork] = useState<string | null>(null);
+
+  const connection = useRef({ key: publicKey, revision: 0 });
+
+  const setPublicKey = useCallback((key: string | null) => {
+    connection.current = { key, revision: connection.current.revision + 1 };
+    updatePublicKey(key);
+  }, []);
+
+  const clearWallet = useCallback(() => {
+    setPublicKey(null);
+    setError(null);
+    setNetworkMismatch(false);
+    setWalletNetwork(null);
+    setConnecting(false);
+  }, [setPublicKey]);
 
   // ── Cross-tab synchronization (issue #1051) ──────────────────
   // Broadcast wallet state changes to other open tabs so that
@@ -89,13 +109,9 @@ export function useWallet(): UseWallet {
         channel.onmessage = (event: MessageEvent<SyncMessage>) => {
           const { type, publicKey: incomingKey } = event.data;
           if (type === 'disconnect') {
-            localStorage.removeItem(STORAGE_KEY);
-            setPublicKey(null);
-            setError(null);
-            setNetworkMismatch(false);
-            setConnecting(false);
+            if (!localStorage.getItem(STORAGE_KEY)) clearWallet();
           } else if (type === 'connect' && incomingKey) {
-            localStorage.setItem(STORAGE_KEY, incomingKey);
+            if (localStorage.getItem(STORAGE_KEY) !== incomingKey) return;
             setPublicKey(incomingKey);
             setError(null);
           }
@@ -108,14 +124,12 @@ export function useWallet(): UseWallet {
     // ── Storage event listener (fallback for browsers without
     //    BroadcastChannel, or as a secondary sync path) ──
     function handleStorageEvent(event: StorageEvent) {
-      if (event.key !== STORAGE_KEY) return;
+      if (event.key !== STORAGE_KEY && event.key !== null) return;
+      if (event.storageArea && event.storageArea !== localStorage) return;
 
       if (event.newValue === null) {
         // Another tab removed the key → wallet disconnected
-        setPublicKey(null);
-        setError(null);
-        setNetworkMismatch(false);
-        setConnecting(false);
+        clearWallet();
       } else if (event.newValue) {
         // Another tab set a new key → wallet connected
         setPublicKey(event.newValue);
@@ -131,13 +145,67 @@ export function useWallet(): UseWallet {
       }
       window.removeEventListener('storage', handleStorageEvent);
     };
-  }, []);
+  }, [clearWallet, setPublicKey]);
 
-  // Auto-reconnect: rehydrate from localStorage on mount
+  const disconnect = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    clearWallet();
+    broadcast('disconnect', null);
+  }, [broadcast, clearWallet]);
+
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored && !publicKey) setPublicKey(stored);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    let checking = false;
+    let active = true;
+
+    async function verifyAuthorization() {
+      const snapshot = connection.current;
+      const revision = snapshot.revision;
+      if (!snapshot.key || checking) return;
+      checking = true;
+      try {
+        const permission = await freighterIsAllowed();
+        const address = permission.isAllowed && !permission.error
+          ? await freighterGetAddress()
+          : null;
+        if (active && connection.current.revision === revision &&
+            (!address || address.error || address.address !== snapshot.key)) {
+          disconnect();
+        } else if (active && connection.current.revision === revision) {
+          try {
+            const { network } = await freighterGetNetwork();
+            if (active && connection.current.revision === revision) {
+              const normalizedNetwork = network ? network.toUpperCase() : null;
+              setWalletNetwork(normalizedNetwork);
+              setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
+            }
+          } catch {
+            if (active && connection.current.revision === revision) {
+              setWalletNetwork(null);
+              setNetworkMismatch(true);
+            }
+          }
+        }
+      } catch {
+        if (active && connection.current.revision === revision) disconnect();
+      } finally {
+        checking = false;
+      }
+    }
+
+    function checkVisibleTab() {
+      if (document.visibilityState !== 'hidden') void verifyAuthorization();
+    }
+
+    const heartbeat = window.setInterval(checkVisibleTab, HEARTBEAT_INTERVAL);
+    window.addEventListener('focus', verifyAuthorization);
+    document.addEventListener('visibilitychange', checkVisibleTab);
+    return () => {
+      active = false;
+      window.clearInterval(heartbeat);
+      window.removeEventListener('focus', verifyAuthorization);
+      document.removeEventListener('visibilitychange', checkVisibleTab);
+    };
+  }, [disconnect]);
 
   // Memoized handler for Freighter extension messages (account/network changes).
   // Using useCallback ensures the function identity is stable across renders so
@@ -153,25 +221,21 @@ export function useWallet(): UseWallet {
         localStorage.setItem(STORAGE_KEY, newKey);
         setPublicKey(newKey);
       } else {
-        localStorage.removeItem(STORAGE_KEY);
-        setPublicKey(null);
+        disconnect();
       }
     }
 
     if (data.type === "FREIGHTER_NETWORK_CHANGED") {
       const network: string | undefined = data.detail?.network;
-      if (network) {
-        setNetworkMismatch(network.toUpperCase() !== EXPECTED_NETWORK);
-      }
+      const normalizedNetwork = network ? network.toUpperCase() : null;
+      setWalletNetwork(normalizedNetwork);
+      setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
     }
 
     if (data.type === "FREIGHTER_DISCONNECTED") {
-      localStorage.removeItem(STORAGE_KEY);
-      setPublicKey(null);
-      setError(null);
-      setNetworkMismatch(false);
+      disconnect();
     }
-  }, []); // stable: no external state deps; state setters are guaranteed stable
+  }, [disconnect, setPublicKey]);
 
   // Attach the memoized handler once. The cleanup function properly removes the
   // exact same function reference so listeners never accumulate across re-renders.
@@ -183,10 +247,13 @@ export function useWallet(): UseWallet {
   }, [handleMessage]);
 
   const connect = useCallback(async () => {
+    const revision = ++connection.current.revision;
+    const isCurrent = () => connection.current.revision === revision;
     setConnecting(true);
     setError(null);
     try {
       const { isConnected, error: connErr } = await freighterIsConnected();
+      if (!isCurrent()) return;
       if (!isConnected || connErr) {
         setIsInstalled(false);
         setError("Freighter extension not found. Please install it.");
@@ -195,40 +262,39 @@ export function useWallet(): UseWallet {
       setIsInstalled(true);
 
       const { address, error: addrErr } = await freighterGetAddress();
-      if (addrErr) {
-        setError(addrErr);
+      if (!isCurrent()) return;
+      if (addrErr || !address) {
+        setError(addrErr || "Freighter did not return a wallet address.");
         return;
       }
 
       // Check network after a successful address fetch
       try {
         const { network } = await freighterGetNetwork();
-        setNetworkMismatch(
-          (network ?? "").toUpperCase() !== EXPECTED_NETWORK
-        );
+        if (isCurrent()) {
+          const normalizedNetwork = network ? network.toUpperCase() : null;
+          setWalletNetwork(normalizedNetwork);
+          setNetworkMismatch(!normalizedNetwork || normalizedNetwork !== EXPECTED_NETWORK);
+        }
       } catch {
-        // Non-fatal: network check failure should not block connection
+        // Connection can still be established, but network state stays explicit.
+        if (isCurrent()) {
+          setWalletNetwork(null);
+          setNetworkMismatch(true);
+        }
       }
 
+      if (!isCurrent()) return;
       localStorage.setItem(STORAGE_KEY, address);
       setPublicKey(address);
-      // Broadcast to other tabs (issue #1051)
+      setConnecting(false);
       broadcast('connect', address);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Unknown error");
+      if (isCurrent()) setError(e instanceof Error ? e.message : "Unknown error");
     } finally {
-      setConnecting(false);
+      if (isCurrent()) setConnecting(false);
     }
-  }, [broadcast]);
-
-  const disconnect = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY);
-    setPublicKey(null);
-    setError(null);
-    setNetworkMismatch(false);
-    // Broadcast to other tabs (issue #1051)
-    broadcast('disconnect', null);
-  }, [broadcast]);
+  }, [broadcast, setPublicKey]);
 
   return {
     publicKey,
@@ -236,6 +302,7 @@ export function useWallet(): UseWallet {
     connecting,
     isInstalled,
     networkMismatch,
+    walletNetwork,
     connect,
     disconnect,
   };

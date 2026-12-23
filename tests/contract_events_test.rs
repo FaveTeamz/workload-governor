@@ -18,7 +18,7 @@ extern crate std;
 
 use soroban_sdk::{
     symbol_short,
-    testutils::{Address as _, Events},
+    testutils::{Address as _, Events}, IntoVal,
     Address, Env, Symbol, TryIntoVal, Val, Vec,
 };
 
@@ -102,11 +102,12 @@ fn test_initialize_event_3_topic_schema() {
     let (_, topics, _): (_, Vec<Val>, Val) = all
         .iter()
         .find(|(_, topics, _): &(_, Vec<Val>, Val)| {
-            if let Ok(t0) = topics.get(0).unwrap().try_into_val::<_, soroban_sdk::Symbol>(env) {
-                t0 == init_sym
-            } else {
-                false
-            }
+            let topic0 = topics.get(0).unwrap();
+            let t0: soroban_sdk::Symbol = match TryIntoVal::try_into_val(&topic0, env) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            t0 == init_sym
         })
         .expect("must find a WG-namespaced event after initialize");
 
