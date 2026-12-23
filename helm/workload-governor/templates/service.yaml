@@ -13,3 +13,40 @@ spec:
       name: http
   selector:
     {{- include "workload-governor.selectorLabels" . | nindent 4 }}
+
+{{- if .Values.serviceMonitor.enabled }}
+{{- if not (eq (empty .Values.serviceMonitor.bearerTokenSecretName) (empty .Values.serviceMonitor.bearerTokenSecretKey)) }}
+{{- fail "serviceMonitor.bearerTokenSecretName and bearerTokenSecretKey must be configured together" }}
+{{- end }}
+{{- if not (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
+{{- fail "serviceMonitor.enabled requires the Prometheus Operator ServiceMonitor CRD (monitoring.coreos.com/v1)" }}
+{{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "workload-governor.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "workload-governor.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace | quote }}
+  selector:
+    matchLabels:
+      {{- include "workload-governor.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval | quote }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout | quote }}
+      {{- if .Values.serviceMonitor.bearerTokenSecretName }}
+      bearerTokenSecret:
+        name: {{ .Values.serviceMonitor.bearerTokenSecretName | quote }}
+        key: {{ .Values.serviceMonitor.bearerTokenSecretKey | quote }}
+      {{- end }}
+{{- end }}
