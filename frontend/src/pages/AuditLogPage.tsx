@@ -58,7 +58,7 @@ export function formatTimestamp(isoDate: string): string {
 }
 
 export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProps) {
-  const [logs, setLogs] = useState<AuditLogRecord[]>(initialLogs ?? []);
+  const [records, setLogs] = useState<AuditLogRecord[]>(initialLogs ?? []);
   const [loading, setLoading] = useState(!initialLogs);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(() => readAuditEntryIdFromRoute());
@@ -86,6 +86,24 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
     window.history.pushState({}, "", "/audit");
     setSelectedId(null);
   };
+
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [range, setRange] = useState<{ start: string; end: string } | null>(null);
+  const inverted = !!start && !!end && start > end;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  // Compare local calendar days, including both endpoints even across DST changes.
+  const logs = range ? records.filter(({ timestamp }) => {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return false;
+    const day = [
+      String(date.getFullYear()).padStart(4, "0"),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+    return day >= range.start && day <= range.end;
+  }) : records;
 
   const fetchLogs = useCallback(async () => {
     setLoading(true);
@@ -121,6 +139,44 @@ export function AuditLogPage({ apiBase = "/api", initialLogs }: AuditLogPageProp
           </span>
         </h1>
       </header>
+
+      <form
+        className="audit-range"
+        aria-label="Review period"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!inverted && start && end) setRange({ start, end });
+        }}
+      >
+        <div className="audit-range__controls">
+          <label>
+            Start date
+            <input type="date" required max="9999-12-31" value={start}
+              aria-describedby="audit-hint" onChange={(e) => setStart(e.target.value)} />
+          </label>
+          <label>
+            End date
+            <input type="date" required max="9999-12-31" value={end}
+              aria-invalid={inverted}
+              aria-describedby={inverted ? "audit-hint audit-correction" : "audit-hint"}
+              onChange={(e) => setEnd(e.target.value)} />
+          </label>
+          <button className="btn btn-primary" type="submit" disabled={inverted}>Apply range</button>
+          <button className="btn btn-secondary" type="button" onClick={() => {
+            setStart("");
+            setEnd("");
+            setRange(null);
+          }}>Clear dates</button>
+        </div>
+        <p id="audit-hint">Both dates are inclusive. Times are shown in {zone}.</p>
+        {inverted && (
+          <p role="alert" id="audit-correction">Choose an end date on or after the start date.</p>
+        )}
+      </form>
+      <p className="audit-period" role="status">
+        <strong>Applied period</strong>{" "}
+        {range ? `${range.start} through ${range.end} (${zone})` : "All dates"}
+      </p>
 
       {loading && <p data-testid="audit-log-loading">Loading audit records…</p>}
 
