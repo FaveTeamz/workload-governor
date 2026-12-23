@@ -5,7 +5,7 @@ import {
   useCallback,
 } from 'react';
 import type { UseTxModal } from '../hooks/useTxModal';
-
+import { useWalletContext } from '../context/WalletContext';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface Props {
@@ -26,8 +26,17 @@ function actionIcon(action: string, destructive?: boolean): string {
 
 export default function TxConfirmModal({ modal }: Props) {
   const { state, _resolve, _reject, close } = modal;
+  const { publicKey, networkMismatch } = useWalletContext();
   const dialogRef     = useRef<HTMLDivElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+
+  // ── Account / network snapshot ──────────────────────────────
+  // Capture the account and network in effect when the modal opens
+  // so we can detect mid-review changes.
+  const capturedAccountRef = useRef<string | null>(null);
+  const capturedNetworkMismatchRef = useRef<boolean>(false);
+  const [invalidated, setInvalidated] = useState(false);
+  const [invalidationReason, setInvalidationReason] = useState<string>('');
 
   const isOpen    = state.status !== 'idle';
   const isWalletApproval = state.status === 'wallet-approval' || state.status === 'loading';
@@ -65,6 +74,43 @@ export default function TxConfirmModal({ modal }: Props) {
         : 'Review the details, then continue to Freighter to approve the transaction.';
 
   useFocusTrap(dialogRef, isOpen);
+
+  // ── Capture context when the modal first opens ───────────────
+  // Reset invalidation state on each fresh open and record the
+  // wallet account + network that were active when the transaction
+  // was prepared.
+  useEffect(() => {
+    if (isOpen) {
+      capturedAccountRef.current = publicKey;
+      capturedNetworkMismatchRef.current = networkMismatch;
+      setInvalidated(false);
+      setInvalidationReason('');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]); // only re-capture when the modal transitions to open
+
+  // ── Detect mid-review changes to account or network ─────────
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const accountChanged =
+      capturedAccountRef.current !== null &&
+      publicKey !== capturedAccountRef.current;
+
+    const networkChanged =
+      networkMismatch !== capturedNetworkMismatchRef.current;
+
+    if (accountChanged && networkChanged) {
+      setInvalidated(true);
+      setInvalidationReason('Your wallet account and network changed. Rebuild the transaction for the new context.');
+    } else if (accountChanged) {
+      setInvalidated(true);
+      setInvalidationReason('Your wallet account changed. Rebuild the transaction for the new account.');
+    } else if (networkChanged) {
+      setInvalidated(true);
+      setInvalidationReason('Your network changed. Rebuild the transaction for the new network.');
+    }
+  }, [isOpen, publicKey, networkMismatch]);
 
   // ── Escape key ──────────────────────────────────────────────
   useEffect(() => {
@@ -255,6 +301,47 @@ export default function TxConfirmModal({ modal }: Props) {
           </div>
         )}
 
+        {/* ── Invalidation banner ──────────────────────────────────── */}
+        {invalidated && (
+          <div
+            role="alert"
+            data-testid="txmodal-invalidation-banner"
+            style={{
+              background: '#fff7ed',
+              border: '1px solid #fed7aa',
+              borderRadius: '0.375rem',
+              padding: '0.75rem',
+              marginBottom: '1rem',
+              color: '#c2410c',
+              fontSize: '0.875rem',
+            }}
+          >
+            <strong style={{ display: 'block', marginBottom: '0.25rem' }}>
+              Transaction Invalidated
+            </strong>
+            {invalidationReason}
+            <div style={{ marginTop: '0.5rem' }}>
+              <button
+                type="button"
+                data-testid="txmodal-rebuild"
+                onClick={close}
+                style={{
+                  padding: '0.375rem 0.875rem',
+                  borderRadius: '0.375rem',
+                  border: 'none',
+                  background: '#c2410c',
+                  color: '#fff',
+                  cursor: 'pointer',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                }}
+              >
+                Rebuild Transaction
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ── Error banner ─────────────────────────────────────── */}
         {isError && (
           <div
@@ -345,7 +432,7 @@ export default function TxConfirmModal({ modal }: Props) {
                 type="button"
                 data-testid="txmodal-confirm"
                 onClick={_resolve}
-                disabled={isLoading}
+                disabled={isLoading || invalidated}
                 aria-busy={isLoading}
                 style={{
                   display: 'flex',
@@ -356,7 +443,7 @@ export default function TxConfirmModal({ modal }: Props) {
                   border: 'none',
                   background: destructive ? '#dc2626' : '#1d4ed8',
                   color: '#fff',
-                  cursor: isLoading ? 'not-allowed' : 'pointer',
+                  cursor: isLoading || invalidated ? 'not-allowed' : 'pointer',
                   fontWeight: 600,
                 }}
               >
