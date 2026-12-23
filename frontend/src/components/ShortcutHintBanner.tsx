@@ -6,13 +6,17 @@
  */
 import { useState, useEffect } from "react";
 
+import { ShortcutKeys } from "./ShortcutKeys";
+import type { ShortcutHandler } from "../hooks/useKeyboardShortcuts";
+
 const BANNER_STORAGE_KEY = "wg_shortcut_hint_dismissed";
 
 interface Props {
+  shortcut: ShortcutHandler;
   onShowHelp: () => void;
 }
 
-export function ShortcutHintBanner({ onShowHelp }: Props) {
+export function ShortcutHintBanner({ onShowHelp, shortcut }: Props) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -40,7 +44,7 @@ export function ShortcutHintBanner({ onShowHelp }: Props) {
       aria-label="Keyboard shortcuts hint"
     >
       <span className="shortcut-banner__text">
-        ⌨ Power user? Press <kbd className="shortcut-kbd">?</kbd> to see all keyboard shortcuts.
+        Keyboard shortcuts <ShortcutKeys shortcut={shortcut} />
       </span>
       <button
         className="shortcut-banner__dismiss"

@@ -1679,7 +1679,7 @@ a, button, input, select, textarea {
   font-size: var(--text-xs);
   padding: 2px 7px;
   min-width: 26px;
-  color: var(--color-primary);
+  color: var(--color-text);
   box-shadow: 0 1px 0 var(--color-border);
 }
 
@@ -1721,7 +1721,9 @@ a, button, input, select, textarea {
   gap: 12px;
   box-shadow: var(--shadow-lg);
   animation: slideIn .25s ease;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 48px));
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .shortcut-banner__text {
