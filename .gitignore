@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Rust build artifacts
 /target
 target/
@@ -36,3 +37,12 @@ __pycache__/
 /src/**/*.js
 /src/**/*.js.map
 bench-results/
+=======
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.lock
+>>>>>>> refs/remotes/pull-head/1593
+
+# Frontend build output
+frontend/dist/
