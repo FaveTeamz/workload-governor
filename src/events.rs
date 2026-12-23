@@ -189,7 +189,7 @@ pub(crate) fn emit_migration_completed(env: &Env, admin: &Address, entries_migra
 ///
 /// topics: `(WG, symbol_short!("ms_set"), admin)`
 /// data:   `(threshold: u32, signer_count: u32)`
-pub(crate) fn emit_admin_threshold_set(env: &Env, admin: &Address, threshold: u32, signer_count: u32) {
+pub(crate) fn emit_multisig_admin_set(env: &Env, admin: &Address, threshold: u32, signer_count: u32) {
     let topics = (WG(), symbol_short!("ms_set"), admin.clone());
     let data = (threshold, signer_count);
     env.events().publish(topics, data);
@@ -250,5 +250,24 @@ pub(crate) fn emit_cap_changed(
 pub(crate) fn emit_admin_action_executed(env: &Env, admin: &Address, nonce: u32) {
     let topics = (WG(), symbol_short!("adm_act"), admin.clone());
     let data = (nonce,);
+    env.events().publish(topics, data);
+}
+
+/// Emitted by `set_admin_threshold`.
+///
+/// topics: `(symbol_short!("thr_set"), admin)`
+/// data:   `(signers, threshold, nonce)`
+///
+/// `nonce` is the monotonically increasing call counter that lets off-chain
+/// observers detect replays and order events correctly.
+pub(crate) fn emit_admin_threshold_set(
+    env: &Env,
+    admin: &Address,
+    signers: &soroban_sdk::Vec<Address>,
+    threshold: u32,
+    nonce: u64,
+) {
+    let topics = (symbol_short!("thr_set"), admin.clone());
+    let data = (signers.clone(), threshold, nonce);
     env.events().publish(topics, data);
 }

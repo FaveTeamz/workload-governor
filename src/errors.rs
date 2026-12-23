@@ -66,4 +66,8 @@ pub enum ContractError {
     // #1590 — Contract caps
     /// The requested global cap already matches the effective configured cap.
     RedundantCapProposal          = 26,
+
+    // #1619 — Admin threshold: duplicate-signer guard
+    /// The signer list passed to `set_admin_threshold` contains a duplicate address.
+    DuplicateSigner               = 27,
 }

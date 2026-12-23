@@ -711,3 +711,53 @@ pub(crate) fn increment_admin_nonce(env: &Env) -> u32 {
         .set(&admin_nonce_key(), &next);
     next
 }
+
+// ---------------------------------------------------------------------------
+// #1619 — Persistent storage: Admin Threshold Configuration
+// ---------------------------------------------------------------------------
+// Persistent storage — Admin Threshold Configuration
+// ---------------------------------------------------------------------------
+//
+// Key: `symbol_short!("thr_cfg")` → `(Vec<Address>, u32)` (signers, threshold)
+// Key: `symbol_short!("thr_non")` → `u64`                 (monotonic nonce)
+
+fn threshold_config_key() -> Symbol {
+    symbol_short!("thr_cfg")
+}
+
+fn threshold_nonce_key() -> Symbol {
+    symbol_short!("thr_non")
+}
+
+/// Returns the stored `(signers, threshold)` pair, or `None` if not yet set.
+pub(crate) fn get_threshold_config(
+    env: &Env,
+) -> Option<(Vec<Address>, u32)> {
+    env.storage().persistent().get(&threshold_config_key())
+}
+
+/// Writes the `(signers, threshold)` pair to persistent storage.
+pub(crate) fn set_threshold_config(
+    env: &Env,
+    signers: &Vec<Address>,
+    threshold: u32,
+) {
+    env.storage()
+        .persistent()
+        .set(&threshold_config_key(), &(signers.clone(), threshold));
+}
+
+/// Returns the current admin-threshold nonce (0 if never set).
+pub(crate) fn get_threshold_nonce(env: &Env) -> u64 {
+    env.storage()
+        .persistent()
+        .get(&threshold_nonce_key())
+        .unwrap_or(0u64)
+}
+
+/// Increments and stores the admin-threshold nonce, returning the new value.
+pub(crate) fn increment_threshold_nonce(env: &Env) -> u64 {
+    let next = get_threshold_nonce(env) + 1;
+    env.storage().persistent().set(&threshold_nonce_key(), &next);
+    next
+}
