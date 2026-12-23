@@ -254,6 +254,9 @@ describe('AuditService.verify — pristine chain', () => {
     const result = await service.verify();
     expect(result.ok).toBe(true);
     expect(result.total).toBe(10);
+    expect(result.checked_count).toBe(10);
+    expect(result.complete).toBe(true);
+    expect(result.first_failure_id).toBeNull();
     expect(result.broken).toHaveLength(0);
   });
 
@@ -262,6 +265,9 @@ describe('AuditService.verify — pristine chain', () => {
     const result = await service.verify();
     expect(result.ok).toBe(true);
     expect(result.total).toBe(0);
+    expect(result.checked_count).toBe(0);
+    expect(result.complete).toBe(true);
+    expect(result.first_failure_id).toBeNull();
     expect(result.broken).toHaveLength(0);
   });
 });
@@ -328,6 +334,9 @@ describe('AuditService.verify — tamper detection', () => {
     expect(result.ok).toBe(false);
     expect(result.broken.some((b) => b.id === store[4].id)).toBe(true);
     expect(result.broken[0].reason).toMatch(/previous_hash mismatch/);
+    expect(result.complete).toBe(true);
+    expect(result.checked_count).toBe(result.total);
+    expect(result.first_failure_id).toBe(result.broken[0].id);
   });
 
   it('reports broken link for every tampered entry when multiple rows are modified', async () => {

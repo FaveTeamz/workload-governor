@@ -26,6 +26,7 @@ import { correlationIdMiddleware } from './logger';
 import { errorHandler } from './errors';
 import { setupSwagger } from './swagger';
 import { metricsHandler, metricsMiddleware } from './metrics';
+import { indexerHealthRouter } from './routes/health';
 
 export interface AppOptions {
   /**
@@ -145,6 +146,7 @@ export function createApp(options: AppOptions = {}): express.Application {
   setupSwagger(app);
 
   app.get('/health', (_req: Request, res: Response) => res.json({ status: 'ok' }));
+  app.use('/health/indexer', indexerHealthRouter);
 
   // Routes
   app.use('/api/issues', issuesRouter);

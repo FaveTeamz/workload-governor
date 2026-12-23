@@ -41,10 +41,63 @@
  */
 
 import { Pool } from 'pg';
+import { SorobanRpc } from '@stellar/stellar-sdk';
+import { pool } from '../db';
+import { getIndexerGapReport } from '../eventIndexer';
 import { Router, Request, Response } from 'express';
 import { getPool } from '../db';
 
 const router = Router();
+
+const indexerHealthRouter = Router();
+const progressContractId = process.env['CONTRACT_ID'] ?? 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4';
+const progressRpc = new SorobanRpc.Server(
+  process.env['SOROBAN_RPC_URL'] ?? 'https://soroban-testnet.stellar.org',
+  { allowHttp: true, timeout: 3_000 },
+);
+
+// Separate diagnostic route; its result never changes the /health liveness status.
+indexerHealthRouter.get('/', async (_req: Request, res: Response) => {
+  const [coverageResult, headResult] = await Promise.allSettled([
+    pool.query<{ last_ledger: string | null; observed_at: Date | null }>(
+      `SELECT MAX(end_ledger)::text AS last_ledger, MAX(completed_at) AS observed_at
+       FROM indexer_scan_intervals WHERE contract_id = $1`,
+      [progressContractId],
+    ),
+    progressRpc.getLatestLedger(),
+  ]);
+  const coverage = coverageResult.status === 'fulfilled' ? coverageResult.value.rows[0] : null;
+  const networkHead = headResult.status === 'fulfilled' ? headResult.value.sequence : null;
+  const lastIndexed = coverage?.last_ledger ? Number(coverage.last_ledger) : null;
+  const lag = lastIndexed !== null && networkHead !== null
+    ? Math.max(0, networkHead - lastIndexed)
+    : null;
+  res.json({
+    status: lag === null ? 'unknown' : 'known',
+    last_indexed_ledger: lastIndexed,
+    observed_at: coverage?.observed_at ?? null,
+    network_head_ledger: networkHead,
+    lag_ledgers: lag,
+    lag_status: lag === null ? 'unknown' : 'known',
+  });
+});
+
+indexerHealthRouter.get('/gaps', async (req: Request, res: Response) => {
+  const fromLedger = Number(req.query.from);
+  const toLedger = Number(req.query.to);
+  if (!Number.isSafeInteger(fromLedger) || !Number.isSafeInteger(toLedger)
+      || fromLedger < 1 || toLedger < fromLedger || toLedger - fromLedger > 1_000_000) {
+    return res.status(400).json({ error: 'provide valid from/to ledgers for a window of at most 1,000,001 ledgers' });
+  }
+  try {
+    return res.json(await getIndexerGapReport(fromLedger, toLedger));
+  } catch {
+    return res.status(503).json({ error: 'indexer scan coverage is unavailable or exceeds the diagnostic bound' });
+  }
+});
+
+export { indexerHealthRouter };
+
 
 /** Latency threshold in ms above which the DB is considered degraded */
 const DB_LATENCY_DEGRADED_MS = 2_000;
