@@ -70,4 +70,5 @@ pub enum ContractError {
     // #1619 — Admin threshold: duplicate-signer guard
     /// The signer list passed to `set_admin_threshold` contains a duplicate address.
     DuplicateSigner               = 27,
+    BatchSizeExceeded = 28,
 }

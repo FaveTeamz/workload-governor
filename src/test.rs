@@ -778,9 +778,13 @@ fn unit_migrate_v1_to_v2_no_entries() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     t.client.initialize(&admin);
+    assert_eq!(t.client.get_schema_version(), 2);
+    t.client.seed_legacy_schema_version();
+    assert_eq!(t.client.get_schema_version(), 1);
     let pairs: soroban_sdk::Vec<(Address, Symbol)> = soroban_sdk::Vec::new(&t.env);
     // Must succeed without panic
     t.client.migrate_v1_to_v2(&admin, &pairs);
+    assert_eq!(t.client.get_schema_version(), 2);
 }
 
 #[test]
@@ -790,6 +794,9 @@ fn unit_migrate_v1_to_v2_only_once() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     t.client.initialize(&admin);
+    assert_eq!(t.client.get_schema_version(), 2);
+    t.client.seed_legacy_schema_version();
+    assert_eq!(t.client.get_schema_version(), 1);
     let pairs: soroban_sdk::Vec<(Address, Symbol)> = soroban_sdk::Vec::new(&t.env);
     t.client.migrate_v1_to_v2(&admin, &pairs);
     t.client.migrate_v1_to_v2(&admin, &pairs); // MigrationAlreadyDone
@@ -801,6 +808,9 @@ fn unit_migrate_v1_to_v2_event_emitted() {
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     t.client.initialize(&admin);
+    assert_eq!(t.client.get_schema_version(), 2);
+    t.client.seed_legacy_schema_version();
+    assert_eq!(t.client.get_schema_version(), 1);
     let pairs: soroban_sdk::Vec<(Address, Symbol)> = soroban_sdk::Vec::new(&t.env);
     t.client.migrate_v1_to_v2(&admin, &pairs);
     let events = t.env.events().all();
@@ -902,16 +912,13 @@ fn unit_set_admin_threshold_event_emitted() {
     let policy_events: std::vec::Vec<_> = events
         .iter()
         .filter(|(_, topics, _)| {
-            topics
-                .get(1)
-                .unwrap()
-                .try_into_val::<Symbol>(&t.env)
-                .unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env)
+                .unwrap_or(symbol_short!("other"))
                 == symbol_short!("ms_set")
         })
         .collect();
     assert_eq!(policy_events.len(), 1, "valid threshold change emits one ms_set event");
-    let (_, topics, data) = policy_events[0];
+    let (_, topics, data) = policy_events[0].clone();
     let namespace: Symbol = topics.get(0).unwrap().try_into_val(&t.env).unwrap();
     let name: Symbol = topics.get(1).unwrap().try_into_val(&t.env).unwrap();
     let event_admin: Address = topics.get(2).unwrap().try_into_val(&t.env).unwrap();
@@ -944,6 +951,10 @@ fn unit_proposal_expiry_uses_checked_ledger_arithmetic() {
     assert_eq!(
         crate::calculate_proposal_expiry(u32::MAX - duration + 1),
         Err(ContractError::ProposalDeadlineOverflow)
+    );
+}
+
+#[test]
 fn unit_redundant_default_cap_proposal_does_not_allocate_or_emit() {
     use soroban_sdk::testutils::Events;
 
@@ -965,7 +976,7 @@ fn unit_redundant_default_cap_proposal_does_not_allocate_or_emit() {
     assert_eq!(t.env.events().all().len(), event_count);
     assert_eq!(
         t.client.try_propose_cap_change(&maintainer, &org, &20u32),
-        Ok(1u32)
+        Ok(Ok(1u32))
     );
 }
 
@@ -980,6 +991,10 @@ fn unit_governance_quorum_and_majority_arithmetic_is_widened_and_strict() {
     assert_eq!(
         crate::governance_vote_status(u32::MAX, u32::MAX - 1),
         (true, true)
+    );
+}
+
+#[test]
 fn unit_redundant_configured_cap_proposal_preserves_sequence_and_assignment_limit() {
     use soroban_sdk::testutils::Events;
 
@@ -991,8 +1006,8 @@ fn unit_redundant_configured_cap_proposal_preserves_sequence_and_assignment_limi
     let org = t.org("gov");
     t.client.initialize(&admin);
     t.client.register_maintainer(&admin, &m1, &org);
-    t.client.register_maintainer(&admin, &m2, &org);
-    t.client.register_maintainer(&admin, &m3, &org);
+    t.client.register_maintainer(&admin, &m2, &t.org("gov2"));
+    t.client.register_maintainer(&admin, &m3, &t.org("gov3"));
     assert_eq!(
         t.client.get_org_assignment_limit(&org),
         crate::storage::ORG_ASSIGNMENT_LIMIT
@@ -1000,8 +1015,8 @@ fn unit_redundant_configured_cap_proposal_preserves_sequence_and_assignment_limi
 
     let proposal_id = t.client.propose_cap_change(&m1, &org, &20u32);
     t.client.vote_cap_change(&m1, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m2, &org, &proposal_id, &true);
-    t.client.vote_cap_change(&m3, &org, &proposal_id, &true);
+    t.client.vote_cap_change(&m2, &t.org("gov2"), &proposal_id, &true);
+    t.client.vote_cap_change(&m3, &t.org("gov3"), &proposal_id, &true);
     t.client.execute_cap_change(&m1, &proposal_id);
     assert_eq!(
         t.client.get_org_assignment_limit(&org),
@@ -1018,7 +1033,7 @@ fn unit_redundant_configured_cap_proposal_preserves_sequence_and_assignment_limi
     assert_eq!(t.env.events().all().len(), event_count);
     assert_eq!(
         t.client.try_propose_cap_change(&m1, &org, &30u32),
-        Ok(2u32)
+        Ok(Ok(2u32))
     );
     assert_eq!(
         t.client.get_org_assignment_limit(&org),
@@ -1329,6 +1344,7 @@ fn unit_execute_cap_change_rejects_replay_without_new_event() {
     t.client.vote_cap_change(&m2, &org2, &proposal_id, &true);
     t.client.vote_cap_change(&m3, &org3, &proposal_id, &true);
     t.client.execute_cap_change(&m1, &proposal_id);
+    use soroban_sdk::testutils::Events as _;
     let events_after_first_execution = t.env.events().all().len();
 
     let replay = panic::catch_unwind(panic::AssertUnwindSafe(|| {
@@ -1404,7 +1420,7 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let proposal_events: std::vec::Vec<_> = all
         .iter()
         .filter(|(_, topics, _)| {
-            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env).unwrap()
                 == symbol_short!("cap_prop")
         })
         .collect();
@@ -1412,7 +1428,7 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let proposal_payloads: std::vec::Vec<(u32, u32)> = proposal_events
         .iter()
         .map(|(_, topics, data)| {
-            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+            assert_eq!(soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(0).unwrap(), &t.env).unwrap(), symbol_short!("WG"));
             let (id, requested_cap): (u32, u32) = data.try_into_val(&t.env).unwrap();
             (id, requested_cap)
         })
@@ -1422,7 +1438,7 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let vote_events: std::vec::Vec<_> = all
         .iter()
         .filter(|(_, topics, _)| {
-            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env).unwrap()
                 == symbol_short!("cap_vote")
         })
         .collect();
@@ -1430,8 +1446,8 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let expected_voters = [m1.clone(), m2.clone(), m3.clone()];
     for (index, (_, topics, data)) in vote_events.iter().enumerate() {
         let (proposal_id, approve): (u32, bool) = data.try_into_val(&t.env).unwrap();
-        assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
-        assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), expected_voters[index % 3]);
+        assert_eq!(soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(0).unwrap(), &t.env).unwrap(), symbol_short!("WG"));
+        assert_eq!(soroban_sdk::TryIntoVal::<_, Address>::try_into_val(&topics.get(2).unwrap(), &t.env).unwrap(), expected_voters[index % 3]);
         assert_eq!(proposal_id, if index < 3 { p1 } else { p2 });
         assert!(approve);
     }
@@ -1439,7 +1455,7 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let execution_events: std::vec::Vec<_> = all
         .iter()
         .filter(|(_, topics, _)| {
-            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env).unwrap()
                 == symbol_short!("cap_exec")
         })
         .collect();
@@ -1447,8 +1463,8 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let execution_payloads: std::vec::Vec<(u32, u32)> = execution_events
         .iter()
         .map(|(_, topics, data)| {
-            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
-            assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), executor);
+            assert_eq!(soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(0).unwrap(), &t.env).unwrap(), symbol_short!("WG"));
+            assert_eq!(soroban_sdk::TryIntoVal::<_, Address>::try_into_val(&topics.get(2).unwrap(), &t.env).unwrap(), executor);
             data.try_into_val(&t.env).unwrap()
         })
         .collect();
@@ -1466,14 +1482,14 @@ fn unit_governance_events_correlate_identical_cap_proposals() {
     let exec_count_before = before_failed_execution
         .iter()
         .filter(|(_, topics, _)| {
-            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env).unwrap()
                 == symbol_short!("cap_exec")
         })
         .count();
     let exec_count_after = after_failed_execution
         .iter()
         .filter(|(_, topics, _)| {
-            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+            soroban_sdk::TryIntoVal::<_, Symbol>::try_into_val(&topics.get(1).unwrap(), &t.env).unwrap()
                 == symbol_short!("cap_exec")
         })
         .count();
@@ -2096,6 +2112,7 @@ proptest! {
     fn prop_migration_idempotency_guarded(org_name in arb_org_name()) {
         let (env, client, admin, _, _, _) = fresh_client(&org_name);
         client.initialize(&admin);
+        client.seed_legacy_schema_version();
         let pairs: soroban_sdk::Vec<(Address, Symbol)> = soroban_sdk::Vec::new(&env);
         client.migrate_v1_to_v2(&admin, &pairs);
         // Second call must always panic
@@ -3064,6 +3081,8 @@ fn unit_batch_preview_org_isolation() {
     let results = t.client.batch_preview_applications(&contributor, &org_b, &ids);
 
     assert_eq!(results.get(0).unwrap(), false, "org_b has no application for issue 5");
+}
+
 // ---------------------------------------------------------------------------
 // set_admin_threshold — regression tests (error 27 / DuplicateSigner)
 //
@@ -3117,7 +3136,7 @@ mod set_admin_threshold_tests {
         signers.push_back(a.clone()); // adjacent duplicate
         signers.push_back(b.clone());
 
-        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        let result = client.try_set_admin_threshold(&2u32, &signers);
         assert_eq!(
             result,
             Err(Ok(ce(ContractError::DuplicateSigner))),
@@ -3145,7 +3164,7 @@ mod set_admin_threshold_tests {
         signers.push_back(c.clone());
         signers.push_back(a.clone()); // non-adjacent duplicate
 
-        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        let result = client.try_set_admin_threshold(&2u32, &signers);
         assert_eq!(
             result,
             Err(Ok(ce(ContractError::DuplicateSigner))),
@@ -3168,7 +3187,7 @@ mod set_admin_threshold_tests {
         signers.push_back(a.clone()); // duplicate of index 0
         signers.push_back(c.clone());
 
-        let result = client.try_set_admin_threshold(&admin, &signers, &2u32);
+        let result = client.try_set_admin_threshold(&2u32, &signers);
         assert_eq!(
             result,
             Err(Ok(ce(ContractError::DuplicateSigner))),
@@ -3194,7 +3213,7 @@ mod set_admin_threshold_tests {
         signers.push_back(c.clone());
 
         // must not panic / return error
-        client.set_admin_threshold(&admin, &signers, &2u32);
+        client.set_admin_threshold(&2u32, &signers);
     }
 
     /// A single-element list (trivially unique) also succeeds.
@@ -3206,7 +3225,7 @@ mod set_admin_threshold_tests {
         let mut signers = Vec::new(env);
         signers.push_back(a.clone());
 
-        client.set_admin_threshold(&admin, &signers, &1u32);
+        client.set_admin_threshold(&1u32, &signers);
     }
 
     // -----------------------------------------------------------------------
@@ -3227,7 +3246,7 @@ mod set_admin_threshold_tests {
         let mut good_signers = Vec::new(env);
         good_signers.push_back(a.clone());
         good_signers.push_back(b.clone());
-        client.set_admin_threshold(&admin, &good_signers, &1u32);
+        client.set_admin_threshold(&1u32, &good_signers);
 
         // Read baseline from storage via test-only getters.
         let (stored_signers_before, stored_threshold_before) = client.get_threshold_config();
@@ -3241,7 +3260,7 @@ mod set_admin_threshold_tests {
         bad_signers.push_back(c.clone());
         bad_signers.push_back(a.clone()); // duplicate
 
-        let result = client.try_set_admin_threshold(&admin, &bad_signers, &2u32);
+        let result = client.try_set_admin_threshold(&2u32, &bad_signers);
         assert_eq!(
             result,
             Err(Ok(ce(ContractError::DuplicateSigner))),
@@ -3280,7 +3299,7 @@ mod set_admin_threshold_tests {
         signers.push_back(c.clone());
         let threshold = 2u32;
 
-        client.set_admin_threshold(&admin, &signers, &threshold);
+        client.set_admin_threshold(&threshold, &signers);
 
         // --- Storage checks via test-only getters ---
         let (stored_signers, stored_threshold) = client.get_threshold_config();
@@ -3317,20 +3336,20 @@ mod set_admin_threshold_tests {
 
         let mut s1 = Vec::new(env);
         s1.push_back(a.clone());
-        client.set_admin_threshold(&admin, &s1, &1u32);
+        client.set_admin_threshold(&1u32, &s1);
         assert_eq!(client.get_threshold_nonce(), 1u64);
 
         let mut s2 = Vec::new(env);
         s2.push_back(b.clone());
         s2.push_back(a.clone());
-        client.set_admin_threshold(&admin, &s2, &1u32);
+        client.set_admin_threshold(&1u32, &s2);
         assert_eq!(client.get_threshold_nonce(), 2u64);
 
         let mut s3 = Vec::new(env);
         s3.push_back(a.clone());
         s3.push_back(b.clone());
         s3.push_back(c.clone());
-        client.set_admin_threshold(&admin, &s3, &2u32);
+        client.set_admin_threshold(&2u32, &s3);
         assert_eq!(client.get_threshold_nonce(), 3u64);
     }
 
@@ -3348,7 +3367,7 @@ mod set_admin_threshold_tests {
         signers.push_back(a.clone());
         signers.push_back(a.clone());
 
-        let result = client.try_set_admin_threshold(&admin, &signers, &1u32);
+        let result = client.try_set_admin_threshold(&1u32, &signers);
         assert_eq!(
             result,
             Err(Ok(Error::from_contract_error(27))),

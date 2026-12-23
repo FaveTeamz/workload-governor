@@ -12,6 +12,7 @@ import transactionsRouter from './routes/transactions';
 import webhooksRouter from './routes/webhooks';
 import adminWebhooksRouter from './routes/admin-webhooks';
 import eventsRouter from './routes/events';
+import contractEventsRouter from './routes/contract-events';
 import leaderboardRouter from './routes/leaderboard';
 import auditRouter from './routes/auditRoutes';
 import auditVerificationRouter from './routes/audit';
@@ -155,6 +156,7 @@ export function createApp(options: AppOptions = {}): express.Application {
   app.use('/api/admin', adminAuth, adminRouter);
   app.use('/api/api-keys', apiKeysRouter);
   app.use('/api/transactions', walletLimiter, transactionsRouter);
+  app.use('/api/events/contract', contractEventsRouter);
   app.use('/api/events', eventsRouter);
   app.use('/api/verify-xdr', xdrRouter);
   app.use('/verify-xdr', verifyXdrRouter);

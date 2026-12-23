@@ -153,6 +153,7 @@ impl WorkloadGovernor {
         }
         admin.require_auth();
         storage::set_admin(&env, &admin);
+        storage::set_schema_version(&env, 2);
         storage::bump_instance(&env);
         events::emit_initialized(&env, &admin);
     }
@@ -253,6 +254,28 @@ impl WorkloadGovernor {
     }
 
     // -----------------------------------------------------------------------
+    /// Check up to 15 pending applications in input order.
+    pub fn batch_preview_applications(env: Env, contributor: Address, org_id: Symbol, ids: Vec<u32>) -> Vec<bool> {
+        if ids.len() > 15 {
+            panic_with_error!(env, ContractError::BatchSizeExceeded);
+        }
+        let mut result = Vec::new(&env);
+        for id in ids.iter() {
+            result.push_back(storage::has_app_entry(&env, &contributor, &org_id, id));
+        }
+        result
+    }
+
+    /// Read the persistent schema version without changing migration eligibility.
+    pub fn get_schema_version(env: Env) -> u32 {
+        storage::get_schema_version(&env)
+    }
+
+    #[cfg(any(test, feature = "testutils"))]
+    pub fn seed_legacy_schema_version(env: Env) {
+        storage::remove_schema_version(&env);
+    }
+
     // #602 — Storage migration v1 → v2
     // -----------------------------------------------------------------------
 
@@ -280,7 +303,10 @@ impl WorkloadGovernor {
         let stored_admin = storage::get_admin(&env).unwrap();
         stored_admin.require_auth();
 
-        if storage::is_migration_done(&env) {
+        if admin != stored_admin {
+            panic_with_error!(env, ContractError::UnauthorizedAdmin);
+        }
+        if storage::get_schema_version(&env) != 1 {
             panic_with_error!(env, ContractError::MigrationAlreadyDone);
         }
 
@@ -298,6 +324,7 @@ impl WorkloadGovernor {
         }
 
         storage::set_migration_done(&env);
+        storage::set_schema_version(&env, 2);
         storage::bump_instance(&env);
         events::emit_migration_completed(&env, &admin, migrated);
     }
@@ -316,7 +343,6 @@ impl WorkloadGovernor {
     /// The stored admin address only.
     ///
     /// # Arguments
-    /// * `admin`     – Must match the stored admin address (auth enforced).
     /// * `signers`   – Ordered list of signer addresses. Must contain no duplicates.
     /// * `threshold` – Minimum number of signers required for approval.
     ///
@@ -328,10 +354,14 @@ impl WorkloadGovernor {
     /// * [`ContractError::UnauthorizedAdmin`] — admin auth check fails.
     /// * [`ContractError::DuplicateSigner`]  — `signers` contains a duplicate address
     ///   (adjacent or non-adjacent). Storage is not modified.
-    pub fn set_admin_threshold(env: Env, admin: Address, signers: Vec<Address>, threshold: u32) {
+    pub fn set_admin_threshold(env: Env, threshold: u32, signers: Vec<Address>) {
         storage::require_initialized(&env, &ContractError::NotInitialized);
         let stored_admin = storage::get_admin(&env).unwrap();
         stored_admin.require_auth();
+        let admin = stored_admin;
+        if threshold == 0 || threshold > signers.len() {
+            panic_with_error!(env, ContractError::InvalidThreshold);
+        }
 
         // Duplicate detection: compare every pair (i, j) with i < j.
         // We work with indices to avoid taking multiple references into the Vec
@@ -346,6 +376,9 @@ impl WorkloadGovernor {
         }
 
         // All addresses are unique — commit the config and bump the nonce.
+        storage::set_multisig_threshold(&env, threshold);
+        storage::set_multisig_signers(&env, &signers);
+        events::emit_multisig_admin_set(&env, &admin, threshold, signers.len());
         storage::set_threshold_config(&env, &signers, threshold);
         let nonce = storage::increment_threshold_nonce(&env);
         storage::bump_instance(&env);
@@ -967,30 +1000,6 @@ impl WorkloadGovernor {
         stored_admin.require_auth();
         storage::set_threshold(&env, threshold);
         storage::bump_instance(&env);
-    /// TEST-ONLY: seeds an assignment entry directly (testutils feature only).
-    #[cfg(feature = "testutils")]
-    pub fn seed_assignment(
-        env: Env,
-        contributor: Address,
-        org_id: Symbol,
-        issue_id: u32,
-    ) {
-        storage::set_assignment(&env, &org_id, issue_id, &contributor);
-        let count = storage::get_org_assignment_count(&env, &contributor, &org_id);
-        storage::set_org_assignment_count(&env, &contributor, &org_id, count + 1);
-    }
-
-    /// TEST-ONLY: returns stored (signers, threshold) config (testutils feature only).
-    #[cfg(feature = "testutils")]
-    pub fn get_threshold_config(env: Env) -> (Vec<Address>, u32) {
-        storage::get_threshold_config(&env).unwrap_or_else(|| (Vec::new(&env), 0u32))
-    }
-
-    /// TEST-ONLY: returns current admin-threshold nonce (testutils feature only).
-    #[cfg(feature = "testutils")]
-    pub fn get_threshold_nonce(env: Env) -> u64 {
-        storage::get_threshold_nonce(&env)
-    }
     }
 
     /// TEST-ONLY: returns the stored admin-threshold config as `(signers, threshold)`,

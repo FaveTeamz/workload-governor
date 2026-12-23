@@ -761,3 +761,25 @@ pub(crate) fn increment_threshold_nonce(env: &Env) -> u64 {
     env.storage().persistent().set(&threshold_nonce_key(), &next);
     next
 }
+fn schema_version_key() -> Symbol {
+    symbol_short!("schema")
+}
+
+/// Returns the persisted schema version, using v1 for pre-marker deployments.
+pub(crate) fn get_schema_version(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&schema_version_key())
+        .unwrap_or_else(|| if is_migration_done(env) { 2 } else { 1 })
+}
+
+pub(crate) fn set_schema_version(env: &Env, version: u32) {
+    env.storage()
+        .persistent()
+        .set(&schema_version_key(), &version);
+}
+
+#[cfg(any(test, feature = "testutils"))]
+pub(crate) fn remove_schema_version(env: &Env) {
+    env.storage().persistent().remove(&schema_version_key());
+}

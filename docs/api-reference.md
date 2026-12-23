@@ -44,6 +44,10 @@ Replays a dead-letter delivery. Accepted requests and their final success or fai
 
 ## REST API — Streaming
 
+### `GET /api/events/contract` — Contract event replay
+
+Connect over SSE and send the last paging token in `Last-Event-ID` to resume. The server replays up to 500 events and queues up to 100 pending events per subscriber. On a `refresh` event, reload current state before reconnecting.
+
 ### `GET /api/events/stream` — Server-Sent Events (SSE)
 
 Establishes a persistent HTTP connection over which the server pushes live contract events to the client in real time. Replaces the need for clients to poll `GET /api/orgs/:orgId/issues`.

@@ -34,7 +34,7 @@ export type ContractErrorCode =
   | 10  // AssignmentNotFound
   | 11  // AlreadyAssigned
   | 13  // CounterInconsistency
-  | 23  // RedundantCapProposal
+  | 26  // RedundantCapProposal
   | -1; // Network / timeout (not a contract error)
 
 export interface ErrorRecoveryContext {
@@ -194,7 +194,7 @@ const ERROR_CATALOGUE: Record<number, ErrorEntry> = {
     severity: 'error',
     resolution: 'Contact the contract admin to run a corrective migration script before retrying.',
   },
-  23: {
+  26: {
     title: 'Cap is already effective',
     message: () =>
       'The requested global application cap already matches the configured cap, so no proposal was created.',

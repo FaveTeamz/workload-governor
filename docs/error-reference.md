@@ -37,7 +37,7 @@ This page maps the active `ContractError` discriminants in [`src/errors.rs`](../
 | 20 | `StaleAdminNonce` | Provided admin nonce does not match the current nonce |
 | 21 | `InvalidOrgId` | Organization ID is outside the permitted length or format |
 | 22 | `InvalidApplicationTtl` | Application TTL configuration is invalid |
-| 23 | `RedundantCapProposal` | `propose_cap_change` requests the already-effective global application cap |
+| 26 | `RedundantCapProposal` | `propose_cap_change` requests the already-effective global application cap |
 
 ## Workload and input errors
 
@@ -51,7 +51,7 @@ This page maps the active `ContractError` discriminants in [`src/errors.rs`](../
 | 21 | `InvalidOrgId` | Operation with an org ID | The org ID must contain 2–32 characters. | Correct the org ID using its registered on-chain value. |
 | 22 | `InvalidApplicationTtl` | Admin TTL configuration | The threshold and target do not form a supported TTL configuration. | Use nonzero values with threshold ≤ target ≤ 535,000 ledgers. |
 
-### `RedundantCapProposal` (23)
+### `RedundantCapProposal` (26)
 
 Raised by `propose_cap_change` when the requested cap equals the effective cap, including either the default or a governance-configured override. The request is rejected before the proposal counter, storage, or events are changed. A different cap remains eligible.
 

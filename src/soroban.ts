@@ -90,7 +90,7 @@ const CONTRACT_ERROR_CODES: Record<number, SorobanErrorCode> = {
   8: 'NoApplication',
   9: 'AmountTooLow',
   10: 'UnclosedPeriod',
-  23: 'RedundantCapProposal',
+  26: 'RedundantCapProposal',
 };
 
 const NETWORK = process.env.STELLAR_NETWORK_PASSPHRASE ?? Networks.TESTNET;
@@ -466,6 +466,19 @@ export class SorobanService {
       total_fee_xlm: totalFeeXlm,
       fee_cushion_pct: CUSHION_PCT,
     };
+  }
+
+  getLatestLedger(): Promise<SorobanRpc.Api.GetLatestLedgerResponse> {
+    return this.server.getLatestLedger();
+  }
+
+  getEvents(
+    request: Pick<SorobanRpc.Server.GetEventsRequest, 'cursor' | 'startLedger' | 'limit'>,
+  ): Promise<SorobanRpc.Api.GetEventsResponse> {
+    return this.server.getEvents({
+      ...request,
+      filters: [{ type: 'contract', contractIds: [CONTRACT_ID] }],
+    });
   }
 
   buildApplyTx(

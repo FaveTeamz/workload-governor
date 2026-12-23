@@ -116,7 +116,7 @@ describe('POST /api/admin/webhooks/dlq/:id/replay', () => {
 
       expect(response.status).toBe(200);
       const auditEvents = infoSpy.mock.calls
-        .map(([fields]) => fields)
+        .map(([fields]): unknown => fields)
         .filter((fields) =>
           typeof fields === 'object' &&
           fields !== null &&
@@ -153,7 +153,7 @@ describe('POST /api/admin/webhooks/dlq/:id/replay', () => {
         .post('/api/admin/webhooks/dlq/1/replay')
         .set('Authorization', `Bearer ${adminToken}`);
       const auditEvents = infoSpy.mock.calls
-        .map(([fields]) => fields)
+        .map(([fields]): unknown => fields)
         .filter((fields) =>
           typeof fields === 'object' &&
           fields !== null &&
