@@ -71,3 +71,23 @@ artifact and currently describes a legacy two-topic layout. It is not aligned
 with the current three-topic producer in `src/events.rs`; treat the Rust source
 as authoritative until the JSON Schema is updated. Clients should not use the
 stale event names or tuple layouts in that artifact.
+
+## Governance event ABI fixture
+
+The active contract uses the shared three-topic layout
+`(Symbol("WG"), Symbol(event_name), primary_address)`. The following payload
+order is part of the contract event ABI; proposal IDs must be used to correlate
+proposals that request the same cap:
+
+| Event name | Primary address topic | Data fields, in order |
+| --- | --- | --- |
+| `ms_set` | Admin | `threshold: u32`, `signer_count: u32` |
+| `cap_prop` | Proposer | `proposal_id: u32`, `new_global_cap: u32` |
+| `cap_vote` | Voter | `proposal_id: u32`, `approve: bool` |
+| `cap_exec` | Executor | `proposal_id: u32`, `new_global_cap: u32` |
+
+A successful `set_admin_threshold` emits one `ms_set` event with the configured
+threshold and number of signers. A rejected update emits no `ms_set` policy
+event. A rejected cap execution emits no `cap_exec` event. The Rust regression
+fixtures in [`src/test.rs`](../src/test.rs) assert these topic and data positions
+against events produced by the contract.

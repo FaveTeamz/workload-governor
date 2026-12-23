@@ -883,7 +883,6 @@ fn unit_multisig_admin_operations_succeed() {
 
 #[test]
 fn unit_set_admin_threshold_event_emitted() {
-    use soroban_sdk::testutils::Events;
     let t = TestEnv::new();
     let admin = Address::generate(&t.env);
     let s1 = Address::generate(&t.env);
@@ -895,10 +894,38 @@ fn unit_set_admin_threshold_event_emitted() {
     signers.push_back(s2.clone());
     t.client.set_admin_threshold(&1u32, &signers);
 
+    use soroban_sdk::{symbol_short, testutils::Events, TryIntoVal};
+
     let events = t.env.events().all();
-    let (_, topics, _): (_, soroban_sdk::Vec<soroban_sdk::Val>, soroban_sdk::Val) =
-        events.last().unwrap();
-    assert_eq!(topics.len(), 3);
+    let policy_events: std::vec::Vec<_> = events
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics
+                .get(1)
+                .unwrap()
+                .try_into_val::<Symbol>(&t.env)
+                .unwrap()
+                == symbol_short!("ms_set")
+        })
+        .collect();
+    assert_eq!(policy_events.len(), 1, "valid threshold change emits one ms_set event");
+    let (_, topics, data) = policy_events[0];
+    let namespace: Symbol = topics.get(0).unwrap().try_into_val(&t.env).unwrap();
+    let name: Symbol = topics.get(1).unwrap().try_into_val(&t.env).unwrap();
+    let event_admin: Address = topics.get(2).unwrap().try_into_val(&t.env).unwrap();
+    let (threshold, signer_count): (u32, u32) = data.try_into_val(&t.env).unwrap();
+    assert_eq!(namespace, symbol_short!("WG"));
+    assert_eq!(name, symbol_short!("ms_set"));
+    assert_eq!(event_admin, admin);
+    assert_eq!((threshold, signer_count), (1, 2));
+
+    let before_rejected_update = events.len();
+    let invalid = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        t.client.set_admin_threshold(&0u32, &signers);
+    }));
+    assert!(invalid.is_err(), "zero threshold must be rejected");
+    let after_rejected_update = t.env.events().all();
+    assert_eq!(after_rejected_update.len(), before_rejected_update);
 }
 
 // ===========================================================================
@@ -1192,6 +1219,115 @@ fn unit_multiple_proposals_independent() {
     t.client.vote_cap_change(&m3, &org, &p1, &true);
     t.client.execute_cap_change(&m1, &p1);
     assert_eq!(t.client.get_global_cap(), 20u32);
+}
+
+#[test]
+fn unit_governance_events_correlate_identical_cap_proposals() {
+    use soroban_sdk::{symbol_short, testutils::Events, TryIntoVal};
+
+    let t = TestEnv::new();
+    let admin = Address::generate(&t.env);
+    let m1 = Address::generate(&t.env);
+    let m2 = Address::generate(&t.env);
+    let m3 = Address::generate(&t.env);
+    let executor = Address::generate(&t.env);
+    let org = t.org("gov-events");
+    t.client.initialize(&admin);
+    t.client.register_maintainer(&admin, &m1, &org);
+    t.client.register_maintainer(&admin, &m2, &org);
+    t.client.register_maintainer(&admin, &m3, &org);
+
+    // Equal requested caps must still have distinct IDs throughout the event stream.
+    let p1 = t.client.propose_cap_change(&m1, &org, &20u32);
+    let p2 = t.client.propose_cap_change(&m2, &org, &20u32);
+    assert_ne!(p1, p2);
+    t.client.vote_cap_change(&m1, &org, &p1, &true);
+    t.client.vote_cap_change(&m2, &org, &p1, &true);
+    t.client.vote_cap_change(&m3, &org, &p1, &true);
+    t.client.execute_cap_change(&executor, &p1);
+    t.client.vote_cap_change(&m1, &org, &p2, &true);
+    t.client.vote_cap_change(&m2, &org, &p2, &true);
+    t.client.vote_cap_change(&m3, &org, &p2, &true);
+    t.client.execute_cap_change(&executor, &p2);
+
+    let all = t.env.events().all();
+    let proposal_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_prop")
+        })
+        .collect();
+    assert_eq!(proposal_events.len(), 2);
+    let proposal_payloads: std::vec::Vec<(u32, u32)> = proposal_events
+        .iter()
+        .map(|(_, topics, data)| {
+            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+            let (id, requested_cap): (u32, u32) = data.try_into_val(&t.env).unwrap();
+            (id, requested_cap)
+        })
+        .collect();
+    assert_eq!(proposal_payloads, std::vec![(p1, 20), (p2, 20)]);
+
+    let vote_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_vote")
+        })
+        .collect();
+    assert_eq!(vote_events.len(), 6);
+    let expected_voters = [m1.clone(), m2.clone(), m3.clone()];
+    for (index, (_, topics, data)) in vote_events.iter().enumerate() {
+        let (proposal_id, approve): (u32, bool) = data.try_into_val(&t.env).unwrap();
+        assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+        assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), expected_voters[index % 3]);
+        assert_eq!(proposal_id, if index < 3 { p1 } else { p2 });
+        assert!(approve);
+    }
+
+    let execution_events: std::vec::Vec<_> = all
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .collect();
+    assert_eq!(execution_events.len(), 2);
+    let execution_payloads: std::vec::Vec<(u32, u32)> = execution_events
+        .iter()
+        .map(|(_, topics, data)| {
+            assert_eq!(topics.get(0).unwrap().try_into_val::<Symbol>(&t.env).unwrap(), symbol_short!("WG"));
+            assert_eq!(topics.get(2).unwrap().try_into_val::<Address>(&t.env).unwrap(), executor);
+            data.try_into_val(&t.env).unwrap()
+        })
+        .collect();
+    assert_eq!(execution_payloads, std::vec![(p1, 20), (p2, 20)]);
+
+    // A failed execution after an insufficient quorum must not emit cap_exec.
+    let p3 = t.client.propose_cap_change(&m1, &org, &25u32);
+    t.client.vote_cap_change(&m1, &org, &p3, &true);
+    let before_failed_execution = t.env.events().all();
+    let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        t.client.execute_cap_change(&executor, &p3);
+    }));
+    assert!(failed.is_err());
+    let after_failed_execution = t.env.events().all();
+    let exec_count_before = before_failed_execution
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .count();
+    let exec_count_after = after_failed_execution
+        .iter()
+        .filter(|(_, topics, _)| {
+            topics.get(1).unwrap().try_into_val::<Symbol>(&t.env).unwrap()
+                == symbol_short!("cap_exec")
+        })
+        .count();
+    assert_eq!(exec_count_after, exec_count_before);
 }
 
 #[test]
