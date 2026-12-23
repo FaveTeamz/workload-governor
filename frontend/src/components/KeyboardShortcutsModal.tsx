@@ -1,3 +1,4 @@
+import { ShortcutKeys } from './ShortcutKeys'
 import { Modal } from './Modal'
 import type { ShortcutHandler } from '../hooks/useKeyboardShortcuts'
 
@@ -27,7 +28,7 @@ export function KeyboardShortcutsModal({ open, onClose, shortcuts }: KeyboardSho
           {shortcuts.map((s) => (
             <tr key={s.key}>
               <td>
-                <kbd className="kbd">{s.key === 'Escape' ? 'Esc' : s.key}</kbd>
+                <ShortcutKeys shortcut={s} />
               </td>
               <td>{s.description}</td>
             </tr>

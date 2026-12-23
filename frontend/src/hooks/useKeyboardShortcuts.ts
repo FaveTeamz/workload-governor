@@ -3,10 +3,17 @@ import { useEffect } from 'react'
 export interface ShortcutHandler {
   /** The key to listen for (e.g. '?', '/', 'Escape', 'n') */
   key: string
+  primaryModifier?: boolean
   /** Human-readable description shown in the help modal */
   description: string
   /** Called when the shortcut fires */
   handler: () => void
+}
+
+export function primaryModifier(platform = typeof navigator === 'undefined' ? '' : navigator.platform) {
+  if (/^(Mac|iPhone|iPad|iPod)/i.test(platform)) return 'Command'
+  if (/^(Win|Linux|CrOS)/i.test(platform)) return 'Control'
+  return undefined
 }
 
 /**
@@ -40,10 +47,12 @@ export function useKeyboardShortcuts(
         return
       }
 
-      // Don't fire when modifier keys are held (Ctrl/Meta combos are browser shortcuts)
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.altKey) return
 
       for (const shortcut of shortcuts) {
+        const modifier = shortcut.primaryModifier ? primaryModifier() : undefined
+        if (shortcut.primaryModifier && !modifier) continue
+        if (e.ctrlKey !== (modifier === 'Control') || e.metaKey !== (modifier === 'Command')) continue
         if (e.key === shortcut.key) {
           e.preventDefault()
           shortcut.handler()

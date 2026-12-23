@@ -1721,7 +1721,9 @@ a, button, input, select, textarea {
   gap: 12px;
   box-shadow: var(--shadow-lg);
   animation: slideIn .25s ease;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 48px));
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .shortcut-banner__text {

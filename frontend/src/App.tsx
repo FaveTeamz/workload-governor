@@ -1,3 +1,4 @@
+import { ShortcutHintBanner } from "./components/ShortcutHintBanner";
 import { useState, useEffect, useRef } from "react";
 import { NavBar } from "./components/NavBar";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -87,12 +88,13 @@ export default function App() {
     addToast(`Revoked "${asgn.issueTitle}"`, "info");
   }
 
+  const helpShortcut: ShortcutHandler = {
+    key: '?',
+    description: 'Open this keyboard shortcuts help modal',
+    handler: () => setShortcutsOpen(true),
+  };
   const shortcuts: ShortcutHandler[] = [
-    {
-      key: '?',
-      description: 'Open this keyboard shortcuts help modal',
-      handler: () => setShortcutsOpen(true),
-    },
+    helpShortcut,
     {
       key: '/',
       description: 'Focus the search / filter input',
@@ -199,7 +201,7 @@ export default function App() {
       <OnboardingWizard />
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
-      {/* Keyboard shortcut help modal — triggered by '?' key */}
+      {!shortcutsOpen && <ShortcutHintBanner shortcut={helpShortcut} onShowHelp={helpShortcut.handler} />}
       <KeyboardShortcutsModal
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
