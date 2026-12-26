@@ -3,10 +3,49 @@ import { pool } from '../db';
 
 const router = Router();
 
+export type LeaderboardTimeframe = 'week' | 'month' | 'all';
+
+export const VALID_LEADERBOARD_TIMEFRAMES: readonly LeaderboardTimeframe[] = ['week', 'month', 'all'] as const;
+
+const TIMEFRAME_DURATIONS_MS: Record<Exclude<LeaderboardTimeframe, 'all'>, number> = {
+  week: 7 * 24 * 60 * 60 * 1000,
+  month: 30 * 24 * 60 * 60 * 1000,
+};
+
+export interface LeaderboardWindow {
+  timeframe: LeaderboardTimeframe;
+  /** Inclusive UTC ISO-8601 start timestamp, or null for open-ended "all" timeframe. */
+  start: string | null;
+  /** Inclusive UTC ISO-8601 end timestamp derived from the single request clock reading. */
+  end: string;
+}
+
+export class InvalidTimeframeError extends Error {
+  public readonly code = 'invalid_timeframe';
+  public readonly statusCode = 400;
+
+  constructor(value: unknown) {
+    super(`Invalid timeframe "${String(value)}". Expected one of: ${VALID_LEADERBOARD_TIMEFRAMES.join(', ')}`);
+    this.name = 'InvalidTimeframeError';
+  }
+}
+
+export function parseLeaderboardTimeframe(value: unknown): LeaderboardTimeframe {
+  if (value === undefined || value === null || value === '') {
+    return 'all';
+  }
+  if (typeof value === 'string' && (VALID_LEADERBOARD_TIMEFRAMES as readonly string[]).includes(value)) {
+    return value as LeaderboardTimeframe;
+  }
+  throw new InvalidTimeframeError(value);
+}
+
 export interface LeaderboardQueryOptions {
   timeframe?: unknown;
   limit?: unknown;
   org_id?: unknown;
+  /** Optional clock reading for deterministic query bounds and response metadata. */
+  now?: Date;
 }
 
 /**
@@ -17,13 +56,22 @@ export interface LeaderboardQueryOptions {
  * Only `completed` events are counted. The filter is always part of the WHERE
  * clause, so the query is valid with or without an org/timeframe filter, and
  * it can use the partial index `idx_contract_events_completed_contributor`.
+ *
+ * Query time boundaries and response `window` metadata are derived from a single
+ * UTC clock reading (`now`) so consumers know the exact period represented.
  */
-export function buildLeaderboardQuery({ timeframe = 'all', limit, org_id }: LeaderboardQueryOptions): {
+export function buildLeaderboardQuery({ timeframe = 'all', limit, org_id, now = new Date() }: LeaderboardQueryOptions): {
   text: string;
   values: unknown[];
   limit: number;
+  window: LeaderboardWindow;
 } {
+  const parsedTimeframe = parseLeaderboardTimeframe(timeframe);
   const limitNum = Math.min(Math.max(parseInt((limit as string) ?? '20', 10) || 20, 1), 100);
+
+  const windowEnd = new Date(now.getTime());
+  const windowEndIso = windowEnd.toISOString();
+  let windowStartIso: string | null = null;
 
   const conditions: string[] = [`event_type = 'completed'`];
   const values: unknown[] = [];
@@ -33,11 +81,15 @@ export function buildLeaderboardQuery({ timeframe = 'all', limit, org_id }: Lead
     conditions.push(`org_id = $${values.length}`);
   }
 
-  if (timeframe === 'week') {
-    conditions.push(`timestamp >= NOW() - INTERVAL '7 days'`);
-  } else if (timeframe === 'month') {
-    conditions.push(`timestamp >= NOW() - INTERVAL '30 days'`);
+  if (parsedTimeframe !== 'all') {
+    const durationMs = TIMEFRAME_DURATIONS_MS[parsedTimeframe];
+    windowStartIso = new Date(windowEnd.getTime() - durationMs).toISOString();
+    values.push(windowStartIso);
+    conditions.push(`timestamp >= $${values.length}`);
   }
+
+  values.push(windowEndIso);
+  conditions.push(`timestamp <= $${values.length}`);
 
   values.push(limitNum);
   const text = `SELECT
@@ -50,7 +102,16 @@ export function buildLeaderboardQuery({ timeframe = 'all', limit, org_id }: Lead
      ORDER BY completed_count DESC
      LIMIT $${values.length}`;
 
-  return { text, values, limit: limitNum };
+  return {
+    text,
+    values,
+    limit: limitNum,
+    window: {
+      timeframe: parsedTimeframe,
+      start: windowStartIso,
+      end: windowEndIso,
+    },
+  };
 }
 
 /**
@@ -61,18 +122,45 @@ export function buildLeaderboardQuery({ timeframe = 'all', limit, org_id }: Lead
  *   timeframe  – "week" | "month" | "all" (default "all")
  *   limit      – max results (1-100, default 20)
  *   org_id     – optional filter by org
+ *
+ * Response headers (additive):
+ *   X-Leaderboard-Timeframe     – resolved timeframe ("week" | "month" | "all")
+ *   X-Leaderboard-Window-Start  – UTC ISO-8601 start bound, or "open" for "all"
+ *   X-Leaderboard-Window-End    – UTC ISO-8601 end bound
+ *
+ * Response body:
+ *   Preserves `leaderboard`, `timeframe`, `limit` and adds `window` metadata
+ *   (`{ timeframe, start, end }`) derived from the same UTC clock reading.
  */
 router.get('/', async (req: Request, res: Response) => {
   const { timeframe = 'all', limit, org_id } = req.query;
-  const query = buildLeaderboardQuery({ timeframe, limit, org_id });
+
+  let query: ReturnType<typeof buildLeaderboardQuery>;
+  try {
+    query = buildLeaderboardQuery({ timeframe, limit, org_id, now: new Date() });
+  } catch (err) {
+    if (err instanceof InvalidTimeframeError) {
+      res.status(err.statusCode).json({
+        error: err.code,
+        message: err.message,
+      });
+      return;
+    }
+    throw err;
+  }
 
   try {
     const result = await pool.query(query.text, query.values);
 
+    res.setHeader('X-Leaderboard-Timeframe', query.window.timeframe);
+    res.setHeader('X-Leaderboard-Window-Start', query.window.start ?? 'open');
+    res.setHeader('X-Leaderboard-Window-End', query.window.end);
+
     res.json({
       leaderboard: result.rows,
-      timeframe,
+      timeframe: query.window.timeframe,
       limit: query.limit,
+      window: query.window,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'internal server error';
