@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Router, Request, Response } from 'express';
 import { pool } from '../db';
 import { getOrLoadCached } from '../cache';
@@ -131,6 +132,33 @@ export interface IssueDetailResponse {
 
 const CACHE_TTL_SECONDS = 30;
 
+/**
+ * Generates a strong ETag validator from a serialized JSON representation.
+ */
+export function generateIssueDetailETag(serializedBody: string): string {
+  const digest = createHash('sha256').update(serializedBody, 'utf8').digest('hex');
+  return `"${digest}"`;
+}
+
+/**
+ * Evaluates an HTTP If-None-Match header against the current strong ETag
+ * using weak comparison per RFC 9110 §13.1.2.
+ */
+export function matchesIfNoneMatch(ifNoneMatchHeader: string | undefined, currentETag: string): boolean {
+  if (!ifNoneMatchHeader) {
+    return false;
+  }
+  const trimmed = ifNoneMatchHeader.trim();
+  if (trimmed === '*') {
+    return true;
+  }
+  const normalize = (tag: string): string => tag.trim().replace(/^W\//i, '');
+  const currentNormalized = normalize(currentETag);
+  return trimmed
+    .split(',')
+    .some((candidate) => normalize(candidate) === currentNormalized);
+}
+
 // POST /api/issues/:org_id/bulk-lookup
 // Duplicates are preserved in the response order; missing IDs have issue:null.
 router.post('/:org_id/bulk-lookup', validateBody(bulkIssueLookupSchema), async (req: Request, res: Response) => {
@@ -216,7 +244,23 @@ router.get('/:org_id/:issue_id', async (req: Request, res: Response) => {
     return response;
     }, CACHE_TTL_SECONDS);
     if (!response) return res.status(404).json({ error: 'Issue not found' });
-    return res.json(response);
+
+    const serializedBody = JSON.stringify(response);
+    const etag = generateIssueDetailETag(serializedBody);
+
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.vary('Authorization');
+    res.vary('X-API-Key');
+
+    const ifNoneMatch = req.headers['if-none-match'];
+    const ifNoneMatchValue = Array.isArray(ifNoneMatch) ? ifNoneMatch.join(', ') : ifNoneMatch;
+    if (matchesIfNoneMatch(ifNoneMatchValue, etag)) {
+      return res.status(304).end();
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.status(200).send(serializedBody);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'internal server error';
     return res.status(500).json({ error: msg });
