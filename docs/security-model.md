@@ -163,3 +163,33 @@ This ordering ensures that:
 - [OWASP Smart Contract Top 10 — Reentrancy](https://owasp.org/www-project-smart-contract-security-top-10/)
 - [Soroban Authorization Model](https://developers.stellar.org/docs/smart-contracts/guides/authorization/)
 - SC-006 issue: *Enforce checks-effects-interactions order on complete and revoke handlers*
+
+## Ordered signer ceremony for administrative calls
+
+`set_admin_threshold` accepts an ordered signer list and a threshold from 1
+through the number of listed signers. For example, with fictional identities
+`GADMIN…`, `GSIGNER-A…`, `GSIGNER-B…`, and `GSIGNER-C…`, configure threshold 2
+and the ordered list `[GSIGNER-A…, GSIGNER-B…, GSIGNER-C…]`. The stored admin
+`GADMIN…` authorizes the configuration call. On a later privileged admin
+operation, the contract requires the stored admin and then calls
+`require_auth` for the first two listed signers, in order. The third listed
+signer is not an automatic substitute for either required signer.
+
+The authorization host collects and verifies the required account
+signatures for the invocation. A successful privileged action advances the
+admin nonce, so signatures prepared for an earlier nonce must be collected
+again. Keep the operation, network, contract, signer order, threshold, and
+current nonce aligned during the ceremony. The signer sequence is policy; it
+does not expose or require copying secret key material into application
+configuration or documentation.
+
+If a required signer is unavailable, pause before submitting the operation.
+There is no bypass flag or recovery through an arbitrary later signer. If the
+current stored admin key is still available, it can call `set_admin_threshold`
+to install a reviewed signer order and threshold; this configuration function
+requires the stored admin but does not itself require the configured signer
+quorum. Then collect fresh signatures for the next privileged action. If the
+stored admin is unavailable too, the repository documents no signer-quorum
+bypass; follow the admin key-rotation procedure only if its own authorization
+requirements can be met, otherwise escalate to the contract governance owner.
+Do not attempt direct storage edits.

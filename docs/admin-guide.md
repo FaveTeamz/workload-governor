@@ -112,3 +112,28 @@ curl -X GET "https://api.workloadgovernor.org/api/v1/audit/logs?limit=50" \
 ```
 
 For full parameter definitions, schema documentation, and hash chain validation details, see the [API Reference: GET /api/v1/audit/logs](api-reference.md#get-apiv1auditlogs).
+
+## Governance cap proposal calendar
+
+The contract sets `PROPOSAL_TTL_LEDGERS` to **120,960 ledgers** (approximately
+seven days using the code comment's five-second-per-ledger estimate) and
+`PROPOSAL_QUORUM_ORGS` to **3**. The implementation counts individual
+maintainer votes; despite the quorum constant's name, it does not enforce
+three distinct organizations. Policy wording or future code changes should
+make this distinction explicit.
+
+Example: a proposal opened at ledger `2,000,000` stores an expiry ledger of
+`2,120,960`. Voting and execution are accepted while the current ledger is at
+or before `2,120,960`; ledger `2,120,961` is the first expired ledger because
+the code rejects only when `current_ledger > expires_at`. Ledger duration is
+network dependent, so the wall-clock date is an estimate, not a deadline
+promise.
+
+Suppose three maintainers have voted by the expiry boundary: two approve and
+one rejects. The vote count reaches quorum (`3`), and execution passes because
+yes votes are strictly greater than half (`2 × 2 > 3`). With one approve and
+one reject, execution fails quorum; with three votes split 1–2 against, it
+fails the strict-majority rule. A tie always fails. An authorized executor
+must still submit `execute_cap_change` before expiry; voting does not apply the
+new cap automatically. The proposal ID and outcome are emitted in contract
+events for indexers and audit review.

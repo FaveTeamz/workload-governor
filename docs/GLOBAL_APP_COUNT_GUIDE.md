@@ -1,51 +1,55 @@
-# Issue #9: Global Application Count Indicator Guide
+# Global Applications and Organization Assignment Counts
 
-## Overview
+The contract tracks two different kinds of work and exposes separate read-only
+getters for them:
 
-WorkloadGovernor enforces a global cap of **max 15 pending applications** per contributor across all organizations.
+- `get_global_application_count(contributor)` returns the contributor's
+  pending applications across all organizations. The fixed default cap is 15;
+  an authorized governance proposal may configure a different effective cap.
+- `get_org_assignment_count(contributor, org_id)` returns active assignments
+  for that contributor in one organization. The default per-organization
+  limit is 4.
 
-This module implements a global application count indicator in the UI (sidebar badge and apply button guard) that prominently displays the contributor's pending application count, warns visually when approaching the limit, and blocks new application submissions when the limit of 15 is reached.
+An application is a request to work on an issue. An assignment is work that a
+maintainer has granted. They are not interchangeable counters. Applying
+increments the global pending count. Withdrawing decrements it. Assigning an
+issue consumes its pending application and creates an active assignment in the
+selected organization, so the global pending count falls while that org's
+assignment count rises. Completing or revoking an assignment lowers only that
+org's assignment count.
 
-## Features
+## Worked example across two organizations
 
-- **On-Connect & Event Queries**: Queries `get_global_application_count(contributor)` on wallet connection and updates automatically after each `apply` or `withdraw` state change.
-- **Sidebar Count Badge**: Displays pending count formatted as `X/15` (e.g. `3/15`).
-- **Visual Warnings**:
-  - `0-12`: Standard blue badge status.
-  - `13-14`: Amber warning badge with `⚠️` icon notifying contributor they are near the cap.
-  - `15`: Crimson danger badge with `🚫` icon indicating the global cap has been reached.
-- **Blocked Apply Button**: When count is 15, the "Apply" button is disabled with an explanatory tooltip (`You have reached the global limit of 15 pending applications. Withdraw an existing application to apply for new issues.`).
+Assume contributor `GCONTRIBUTOR…` starts with no pending applications or
+assignments in organizations `alpha` and `beta`.
 
-## Contract Interface
+| Step | Action | Global pending applications | `alpha` assignments | `beta` assignments |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Initial state | 0 | 0 | 0 |
+| 1 | Apply to issue 11 in `alpha` | 1 | 0 | 0 |
+| 2 | Apply to issue 27 in `beta` | 2 | 0 | 0 |
+| 3 | Withdraw the application for issue 11 in `alpha` | 1 | 0 | 0 |
+| 4 | A `beta` maintainer assigns issue 27 | 0 | 0 | 1 |
+| 5 | Complete the `beta` assignment | 0 | 0 | 0 |
 
-```rust
-pub fn get_global_application_count(env: Env, contributor: Address) -> u32;
-```
+The global count never exceeds the default cap of 15 in this example, and the
+`beta` assignment count never exceeds its default limit of 4. The limits apply
+to different scopes: applications share one contributor-wide cap across
+organizations, while assignments are limited independently for each
+contributor/organization pair. An application in `alpha` does not occupy an
+assignment slot in `alpha` until a maintainer assigns it.
 
-## Component Usage Example
+## Contract getters
 
-```tsx
-import { SidebarApplicationBadge } from './components/SidebarApplicationBadge';
-import { ApplyForIssueButton } from './components/ApplyForIssueButton';
+- [`get_global_application_count`](../src/lib.rs) reports pending applications
+  across organizations.
+- [`get_org_assignment_count`](../src/lib.rs) reports active assignments for
+  the supplied organization.
+- [`has_applied`](../src/lib.rs) and [`is_assigned`](../src/lib.rs) inspect the
+  state of a particular contributor and issue.
 
-// Sidebar
-<SidebarApplicationBadge currentCount={globalAppCount} maxLimit={15} />
-
-// Issue card apply action
-<ApplyForIssueButton
-  contributorAddress={connectedAddress}
-  orgId="alignment-drips"
-  issueId={99}
-  globalAppCount={globalAppCount}
-  onApplyContractCall={async (contributor, orgId, issueId) => {
-    return await contractClient.apply_for_issue(contributor, orgId, issueId);
-  }}
-  onStateChanged={refreshGlobalAppCount}
-/>
-```
-
-## Acceptance Criteria Checklist
-
-- [x] Application count queries accurately and updates after each apply/withdraw state change.
-- [x] Visual warning appears at 13+ pending applications.
-- [x] Apply button disabled at 15 with explanatory tooltip.
+Counts change only when the corresponding contract transition succeeds. A
+failed, duplicate, or invalid application does not increment the pending
+count. Use the getter for the relevant scope when checking capacity; do not add
+an organization assignment count to the global application count as if they
+were one total.

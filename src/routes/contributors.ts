@@ -387,6 +387,143 @@ router.get('/:address/summary', async (req: Request, res: Response) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// GET /api/contributors/:address/workload-snapshot
+// GET /api/v1/contributors/:address/workload-snapshot
+// Returns summary counts and active assignment totals from a single
+// REPEATABLE READ READ ONLY database snapshot, along with the observation
+// timestamp (`observed_at`). An empty contributor returns documented zeros.
+// ---------------------------------------------------------------------------
+
+export interface ContributorWorkloadSnapshotOrg {
+  org_id: string;
+  pending_applications: number;
+  active_assignments: number;
+  completed_assignments: number;
+}
+
+export interface ContributorWorkloadSnapshotResponse {
+  address: string;
+  observed_at: string;
+  summary: {
+    pending_applications: number;
+    active_assignments: number;
+    completed_assignments: number;
+  };
+  by_organization: ContributorWorkloadSnapshotOrg[];
+}
+
+router.get('/:address/workload-snapshot', async (req: Request, res: Response) => {
+  const { address } = req.params;
+
+  if (!isValidStellarAddress(address)) {
+    res.status(400).json({ error: 'invalid stellar address format' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
+    const clockResult = await client.query<{ observed_at: Date | string }>(
+      'SELECT NOW() AS observed_at',
+    );
+    const rawObservedAt = clockResult.rows[0]?.observed_at;
+    const observedAt = rawObservedAt
+      ? new Date(rawObservedAt).toISOString()
+      : new Date().toISOString();
+
+    const appCountsResult = await client.query<{ org_id: string; cnt: string }>(
+      `SELECT org_id, COUNT(*) AS cnt
+       FROM applications
+       WHERE contributor = $1 AND deleted_at IS NULL
+       GROUP BY org_id`,
+      [address],
+    );
+
+    const asgCountsResult = await client.query<{ org_id: string; cnt: string }>(
+      `SELECT org_id, COUNT(*) AS cnt
+       FROM assignments
+       WHERE contributor = $1
+       GROUP BY org_id`,
+      [address],
+    );
+
+    const completedCountsResult = await client.query<{ org_id: string; cnt: string }>(
+      `SELECT org_id, COUNT(*) AS cnt
+       FROM contract_events
+       WHERE contributor = $1 AND event_type = 'completed'
+       GROUP BY org_id`,
+      [address],
+    );
+
+    await client.query('COMMIT');
+
+    const orgMap = new Map<string, ContributorWorkloadSnapshotOrg>();
+    const getOrCreateOrg = (orgId: string): ContributorWorkloadSnapshotOrg => {
+      let entry = orgMap.get(orgId);
+      if (!entry) {
+        entry = {
+          org_id: orgId,
+          pending_applications: 0,
+          active_assignments: 0,
+          completed_assignments: 0,
+        };
+        orgMap.set(orgId, entry);
+      }
+      return entry;
+    };
+
+    let pendingApplications = 0;
+    for (const row of appCountsResult.rows) {
+      const count = Number(row.cnt);
+      pendingApplications += count;
+      getOrCreateOrg(row.org_id).pending_applications = count;
+    }
+
+    let activeAssignments = 0;
+    for (const row of asgCountsResult.rows) {
+      const count = Number(row.cnt);
+      activeAssignments += count;
+      getOrCreateOrg(row.org_id).active_assignments = count;
+    }
+
+    let completedAssignments = 0;
+    for (const row of completedCountsResult.rows) {
+      const count = Number(row.cnt);
+      completedAssignments += count;
+      getOrCreateOrg(row.org_id).completed_assignments = count;
+    }
+
+    const byOrganization = [...orgMap.values()].sort((a, b) =>
+      a.org_id < b.org_id ? -1 : a.org_id > b.org_id ? 1 : 0,
+    );
+
+    const payload: ContributorWorkloadSnapshotResponse = {
+      address,
+      observed_at: observedAt,
+      summary: {
+        pending_applications: pendingApplications,
+        active_assignments: activeAssignments,
+        completed_assignments: completedAssignments,
+      },
+      by_organization: byOrganization,
+    };
+
+    res.json(payload);
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore rollback errors
+    }
+    const msg = err instanceof Error ? err.message : 'internal server error';
+    res.status(500).json({ error: msg });
+  } finally {
+    client.release();
+  }
+});
+
 // Shared SorobanService instance for read-only queries
 const soroban = new SorobanService();
 
