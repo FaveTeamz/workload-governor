@@ -46,7 +46,7 @@
     "axe-core": "^4.10.3",
     "eslint-plugin-storybook": "^10.4.6",
     "jsdom": "^25.0.1",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "playwright": "^1.61.1",
     "react-router-dom": "^6.28.0",
     "storybook": "^10.6.9",
