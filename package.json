@@ -37,7 +37,7 @@
     "express-rate-limit": "7.4.0",
     "helmet": "8.3.0",
     "ioredis": "5.4.1",
-    "node-pg-migrate": "^7.9.1",
+    "node-pg-migrate": "^9.0.1",
     "pg": "8.23.1",
     "pino": "9.3.2",
     "pino-http": "10.2.0",
